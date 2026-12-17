@@ -73,3 +73,6 @@ build_queue_probemock.log
 *.apk
 *.aab
 local.properties
+
+# 本地导出的固件镜像（严禁入库）
+firmware_export/

@@ -916,13 +916,13 @@ static esp_err_t ai_chat_create(lv_obj_t *parent)
 
     s_intro = (ai_service_history_count() <= 1) ? AI_INTRO_GREETING : AI_INTRO_NONE;
 
-    /* ==== Right Control Column (212 px) ==== */
+    /* ==== Right Control Column (~27% width) ==== */
     lv_obj_t *right = lv_obj_create(bento);
     if (right == NULL) {
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(right);
-    lv_obj_set_width(right, 212);
+    lv_obj_set_width(right, (ui_page_inner_w() * 27) / 100);
     lv_obj_set_height(right, LV_PCT(100));
     lv_obj_set_flex_flow(right, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(right, UI_PAGE_GAP, 0);

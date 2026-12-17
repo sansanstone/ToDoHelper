@@ -28,6 +28,14 @@
 #define TOUCH_POKE_DUR_MS           420
 #define TOUCH_PAT_DUR_MS            1100
 
+/* Keep in sync with idle_face.c defaults (Kconfig may override). */
+#ifndef CONFIG_TODOHELPER_IDLE_EYE_WIDTH
+#define CONFIG_TODOHELPER_IDLE_EYE_WIDTH 150
+#endif
+#ifndef CONFIG_TODOHELPER_IDLE_EYE_GAP
+#define CONFIG_TODOHELPER_IDLE_EYE_GAP 96
+#endif
+
 typedef struct {
     bool pressing;
     lv_point_t start_pt;
@@ -105,18 +113,42 @@ static void schedule_wake_confirm(uint32_t now, ui_page_id_t target_page)
     idle_face_begin_wake_confirm(now);
 }
 
+static void touch_screen_size(int32_t *w, int32_t *h)
+{
+    const int32_t sw = ui_screen_width();
+    const int32_t sh = ui_screen_height();
+    *w = (sw > 0) ? sw : 800;
+    *h = (sh > 0) ? sh : 480;
+}
+
+static float touch_eye_scale(void)
+{
+    return (float)CONFIG_TODOHELPER_IDLE_EYE_WIDTH / 150.0f;
+}
+
+static int32_t touch_eye_offset(void)
+{
+    return (int32_t)(CONFIG_TODOHELPER_IDLE_EYE_GAP / 2 + CONFIG_TODOHELPER_IDLE_EYE_WIDTH / 2);
+}
+
 static int hit_test_eye(int32_t x, int32_t y)
 {
-    /* Screen 800x480; eyes sit around x=277 (left) and x=523 (right), y=240+ofs. */
+    /* Eyes sit around the canvas centre (eyes are centred by idle_face.c). */
+    int32_t sw = 0, sh = 0;
+    touch_screen_size(&sw, &sh);
     const int32_t y_ofs = idle_face_ambient_y_offset();
-    const int32_t cy = 240 + y_ofs;
-    if (abs(y - cy) > 95) {
+    const int32_t cy = sh / 2 + y_ofs;
+    const int32_t cx = sw / 2;
+    const int32_t off = touch_eye_offset();
+    const int32_t half_hit = (int32_t)(100.0f * touch_eye_scale());
+    const int32_t half_y = (int32_t)(95.0f * touch_eye_scale());
+    if (abs(y - cy) > half_y) {
         return -1;
     }
-    if (x >= 175 && x <= 375) {
+    if (abs(x - (cx - off)) <= half_hit) {
         return 0;
     }
-    if (x >= 425 && x <= 625) {
+    if (abs(x - (cx + off)) <= half_hit) {
         return 1;
     }
     return -1;
@@ -124,15 +156,19 @@ static int hit_test_eye(int32_t x, int32_t y)
 
 static void update_stereo_gaze(int32_t tx, int32_t ty)
 {
+    int32_t sw = 0, sh = 0;
+    touch_screen_size(&sw, &sh);
     const int32_t y_ofs = idle_face_ambient_y_offset();
-    const float eye_cx[2] = { 277.0f, 523.0f };
-    const float eye_cy = (float)(240 + y_ofs);
+    const int32_t off = touch_eye_offset();
+    const float eye_cx[2] = { (float)(sw / 2 - off), (float)(sw / 2 + off) };
+    const float eye_cy = (float)(sh / 2 + y_ofs);
+    const float sc = touch_eye_scale();
 
     for (int i = 0; i < 2; i++) {
         const float vx = (float)tx - eye_cx[i];
         const float vy = (float)ty - eye_cy;
-        s_touch.gaze_dx[i] = clampf_local(vx / 180.0f, -1.0f, 1.0f);
-        s_touch.gaze_dy[i] = clampf_local(vy / 150.0f, -1.0f, 1.0f);
+        s_touch.gaze_dx[i] = clampf_local(vx / (180.0f * sc), -1.0f, 1.0f);
+        s_touch.gaze_dy[i] = clampf_local(vy / (150.0f * sc), -1.0f, 1.0f);
     }
     s_touch.gaze_active = true;
 }
@@ -175,8 +211,13 @@ static void canvas_touch_cb(lv_event_t *e)
         s_touch.prev_pt = s_touch.cur_pt;
         s_touch.cur_pt = pt;
 
-        /* Head pat zone: above eyebrows (y < 145) */
-        if (pt.y < 145 && s_touch.start_pt.y < 160) {
+        int32_t sw = 0, sh = 0;
+        touch_screen_size(&sw, &sh);
+        const int32_t cy = sh / 2;
+        (void)sw;
+
+        /* Head pat zone: above eyebrows (centre-relative, keeps 800x480 layout). */
+        if (pt.y < cy - 95 && s_touch.start_pt.y < cy - 80) {
             s_touch.pat_accum_x += step_dx;
             if (s_touch.pat_accum_x > 90) {
                 s_touch.pat_until_ms = now + TOUCH_PAT_DUR_MS;
@@ -203,14 +244,19 @@ static void canvas_touch_cb(lv_event_t *e)
         const int32_t abs_dy = abs(dy);
         const uint32_t dur = now - s_touch.press_ms;
 
+        int32_t sw = 0, sh = 0;
+        touch_screen_size(&sw, &sh);
+        const int32_t cy = sh / 2;
+        (void)sw;
+
         /* 1. Bottom swipe up -> 120ms wake confirm */
-        if (s_touch.start_pt.y > 380 && dy < -75 && abs_dy > abs_dx) {
+        if (s_touch.start_pt.y > cy + 140 && dy < -75 && abs_dy > abs_dx) {
             schedule_wake_confirm(now, UI_PAGE_MAX);
             return;
         }
 
         /* 2. Horizontal edge swipe (y > 160) -> wake & jump to Todo / Focus */
-        if (s_touch.start_pt.y > 160 && abs_dx > 160 && abs_dx > 2 * abs_dy) {
+        if (s_touch.start_pt.y > cy - 80 && abs_dx > 160 && abs_dx > 2 * abs_dy) {
             const ui_page_id_t dst = (dx < 0) ? UI_PAGE_TODO : UI_PAGE_FOCUS;
             schedule_wake_confirm(now, dst);
             return;

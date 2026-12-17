@@ -6,11 +6,11 @@
 
 /**
  * @file page_calendar.c
- * @brief Dual-tile Calendar & Timetable page via lv_tileview (772x408 zero outer scroll).
+ * @brief Dual-tile Calendar & Timetable page via lv_tileview (zero outer scroll).
  *
  *   - Unified Header (44 px): [Back] [ 月历 | 课表 ] segmented tabs + live summary
- *   - Tile 0 (772x356 px): Editorial 2-column Bento calendar + clock + day agenda
- *   - Tile 1 (772x356 px): Timetable workbench with [ 周览 | 今日 ] dual modes,
+ *   - Tile 0: Editorial 2-column Bento calendar + clock + day agenda
+ *   - Tile 1: Timetable workbench with [ 周览 | 今日 ] dual modes,
  *     < 第 X 周 > stepper, custom-drawn weekly grid (0 child explosion) & detail modal
  */
 
@@ -33,11 +33,28 @@ static const char *TAG = "page_calendar";
 #define CAL_DETAIL_MAX_LINES 5
 #define CAL_TIME_UNSYNCED    "--:--"
 
-#define SCHED_OBJ_W          748
-#define SCHED_OBJ_H          294
 #define SCHED_AXIS_W         44
 #define SCHED_HDR_H          22
-#define SCHED_GRID_H         (SCHED_OBJ_H - SCHED_HDR_H) /* 272 */
+
+static int32_t sched_obj_w(void)
+{
+    /* Tile inner card: border 2 + pad_hor 11*2 = 24 px. */
+    const int32_t w = ui_page_inner_w() - 24;
+    return (w > 200) ? w : 748;
+}
+
+static int32_t sched_obj_h(void)
+{
+    /* Page inner height minus header (44) + parent pad_row (8) + card pad/border (20)
+     * + sched control bar (36) + card pad_row (6) = 114 px. */
+    const int32_t h = ui_page_inner_h() - UI_TOUCH_MIN - 8 - 20 - 36 - 6;
+    return (h > 160) ? h : 294;
+}
+
+static int32_t sched_grid_h(void)
+{
+    return sched_obj_h() - SCHED_HDR_H;
+}
 
 /* ---- Schedule dark-gallery 8-color palette ----------------------------- */
 typedef struct {
@@ -862,9 +879,9 @@ static sched_grid_geom_t current_sched_geom(void)
     }
 
     const int cols = need_wknd ? 7 : 5;
-    const int col_w = (cols == 7) ? 100 : 140;
+    const int avail = (int)sched_obj_w() - SCHED_AXIS_W;
+    const int col_w = avail / cols;
     const int grid_w = cols * col_w;
-    const int avail = SCHED_OBJ_W - SCHED_AXIS_W;
     const int x_ofs = (avail > grid_w) ? ((avail - grid_w) / 2) : 0;
 
     const sched_grid_geom_t g = {
@@ -916,13 +933,19 @@ static void open_sched_detail_modal(const schedule_item_t *it)
     lv_obj_add_event_cb(ov, sched_detail_backdrop_cb, LV_EVENT_CLICKED, NULL);
     s_sched_detail_overlay = ov;
 
+    const int32_t sw = ui_screen_width();
+    int32_t card_w = (sw > 0) ? ((sw * 62) / 100) : 520;
+    if (card_w > 640) {
+        card_w = 640;
+    }
+
     lv_obj_t *card = lv_obj_create(ov);
     if (card == NULL) {
         sched_detail_close();
         return;
     }
     lv_obj_remove_style_all(card);
-    lv_obj_set_width(card, 520);
+    lv_obj_set_width(card, card_w);
     lv_obj_set_height(card, LV_SIZE_CONTENT);
     page_style_surface(card, UI_CARD_RADIUS + 2);
     lv_obj_set_style_border_color(card, UI_COLOR_BORDER_STRONG, 0);
@@ -1026,6 +1049,7 @@ static void sched_grid_draw_cb(lv_event_t *e)
     const int32_t gx0 = coords.x1 + g.grid_x0;
     const int32_t gy0 = coords.y1 + SCHED_HDR_H;
     const int32_t grid_w = g.cols * g.col_w;
+    const int32_t grid_h = sched_grid_h();
     const lv_font_t *sm_font = ui_font(UI_FONT_SMALL);
 
     bool synced = false;
@@ -1074,12 +1098,12 @@ static void sched_grid_draw_cb(lv_event_t *e)
 
     for (int c = 0; c <= g.cols; c++) {
         const int32_t lx = gx0 + c * g.col_w;
-        lv_area_t la = { lx, gy0, lx, gy0 + SCHED_GRID_H - 1 };
+        lv_area_t la = { lx, gy0, lx, gy0 + grid_h - 1 };
         lv_draw_rect(layer, &line_dsc, &la);
     }
 
     for (int r = 0; r <= g.vis_nodes; r++) {
-        const int32_t ly = gy0 + (r * SCHED_GRID_H) / g.vis_nodes;
+        const int32_t ly = gy0 + (r * grid_h) / g.vis_nodes;
         line_dsc.bg_opa = (r % 2 == 0) ? LV_OPA_60 : LV_OPA_30;
         lv_area_t la = { gx0, ly, gx0 + grid_w - 1, ly };
         lv_draw_rect(layer, &line_dsc, &la);
@@ -1095,9 +1119,9 @@ static void sched_grid_draw_cb(lv_event_t *e)
     adsc.text_local = 1;
 
     for (int n = 0; n < g.vis_nodes; n++) {
-        const int32_t ry1 = gy0 + (n * SCHED_GRID_H) / g.vis_nodes;
-        const int32_t ry2 = gy0 + ((n + 1) * SCHED_GRID_H) / g.vis_nodes;
-        char abuf[16];
+        const int32_t ry1 = gy0 + (n * grid_h) / g.vis_nodes;
+        const int32_t ry2 = gy0 + ((n + 1) * grid_h) / g.vis_nodes;
+        char abuf[32];
         if ((n % 2) == 0) {
             const uint16_t sm = s_sched_view.nodes[n].start_min;
             snprintf(abuf, sizeof(abuf), "%02u:%02u",
@@ -1127,7 +1151,7 @@ static void sched_grid_draw_cb(lv_event_t *e)
         edsc.align = LV_TEXT_ALIGN_CENTER;
         edsc.text_static = 1;
         edsc.text = "尚未导入课表 · 可在网页上位机或手机 App 导入 WakeUp / JSON";
-        lv_area_t ea = { gx0 + 16, gy0 + (SCHED_GRID_H / 2) - 16, gx0 + grid_w - 16, gy0 + SCHED_GRID_H };
+        lv_area_t ea = { gx0 + 16, gy0 + (grid_h / 2) - 16, gx0 + grid_w - 16, gy0 + grid_h };
         lv_draw_label(layer, &edsc, &ea);
         return;
     }
@@ -1166,8 +1190,8 @@ static void sched_grid_draw_cb(lv_event_t *e)
 
         const int32_t cx1 = gx0 + ((int)it->day - 1) * g.col_w + 2;
         const int32_t cx2 = gx0 + (int)it->day * g.col_w - 3;
-        const int32_t cy1 = gy0 + ((snode - 1) * SCHED_GRID_H) / g.vis_nodes + 1;
-        const int32_t cy2 = gy0 + (enode * SCHED_GRID_H) / g.vis_nodes - 2;
+        const int32_t cy1 = gy0 + ((snode - 1) * grid_h) / g.vis_nodes + 1;
+        const int32_t cy2 = gy0 + (enode * grid_h) / g.vis_nodes - 2;
         const int32_t cell_h = cy2 - cy1 + 1;
         const int32_t text_w = cx2 - (cx1 + 8) - 2;
         if (cell_h < 14 || text_w < 20) {
@@ -1236,12 +1260,13 @@ static void sched_grid_clicked_cb(lv_event_t *e)
     const int32_t rx = pt.x - (coords.x1 + g.grid_x0);
     const int32_t ry = pt.y - (coords.y1 + SCHED_HDR_H);
     const int32_t grid_w = g.cols * g.col_w;
-    if (rx < 0 || ry < 0 || rx >= grid_w || ry >= SCHED_GRID_H) {
+    const int32_t grid_h = sched_grid_h();
+    if (rx < 0 || ry < 0 || rx >= grid_w || ry >= grid_h) {
         return;
     }
 
     const uint8_t day = (uint8_t)(rx / g.col_w + 1);
-    const uint8_t node = (uint8_t)((ry * g.vis_nodes) / SCHED_GRID_H + 1);
+    const uint8_t node = (uint8_t)((ry * g.vis_nodes) / grid_h + 1);
 
     for (uint16_t i = 0; i < s_sched_view.item_count && i < SCHEDULE_MAX_ITEMS; i++) {
         const schedule_item_t *it = &s_sched_view.items[i];
@@ -2130,7 +2155,7 @@ static esp_err_t build_tile_calendar(lv_obj_t *tile)
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(s_right_col);
-    lv_obj_set_width(s_right_col, 286);
+    lv_obj_set_width(s_right_col, (ui_page_inner_w() * 35) / 100);
     lv_obj_set_height(s_right_col, LV_PCT(100));
     lv_obj_set_flex_flow(s_right_col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(s_right_col, 10, 0);
@@ -2297,25 +2322,27 @@ static esp_err_t build_tile_schedule(lv_obj_t *tile)
     lv_obj_set_style_text_font(hint, ui_font(UI_FONT_SMALL), 0);
     lv_obj_set_style_text_color(hint, UI_COLOR_TEXT_MUTED, 0);
 
-    /* 2A. Weekly Grid (single custom-drawn lv_obj_t, 748x294) */
+    /* 2A. Weekly Grid (single custom-drawn lv_obj_t) */
+    const int32_t obj_w = sched_obj_w();
+    const int32_t obj_h = sched_obj_h();
     s_sched_grid = lv_obj_create(card);
     if (s_sched_grid == NULL) {
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(s_sched_grid);
-    lv_obj_set_size(s_sched_grid, SCHED_OBJ_W, SCHED_OBJ_H);
+    lv_obj_set_size(s_sched_grid, obj_w, obj_h);
     lv_obj_remove_flag(s_sched_grid, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_sched_grid, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_sched_grid, sched_grid_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
     lv_obj_add_event_cb(s_sched_grid, sched_grid_clicked_cb, LV_EVENT_SHORT_CLICKED, NULL);
 
-    /* 2B. Today Timeline Container (748x294, hidden by default) */
+    /* 2B. Today Timeline Container (hidden by default) */
     s_sched_today_box = lv_obj_create(card);
     if (s_sched_today_box == NULL) {
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(s_sched_today_box);
-    lv_obj_set_size(s_sched_today_box, SCHED_OBJ_W, SCHED_OBJ_H);
+    lv_obj_set_size(s_sched_today_box, obj_w, obj_h);
     lv_obj_set_flex_flow(s_sched_today_box, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(s_sched_today_box, 8, 0);
     lv_obj_remove_flag(s_sched_today_box, LV_OBJ_FLAG_SCROLLABLE);

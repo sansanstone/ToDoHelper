@@ -49,8 +49,8 @@ static const char *TAG = "page_todo";
 #define TODO_ROW_GAP         6
 #define TODO_ROW_PITCH       (TODO_ROW_HEIGHT + TODO_ROW_GAP)
 #define TODO_WINDOW_BUFFER   1
-#define TODO_WINDOW_MAX_ROWS 9
-#define TODO_FALLBACK_VIEW_H 308
+#define TODO_WINDOW_MAX_ROWS 12
+#define TODO_FALLBACK_VIEW_H 380
 #define TODO_FILTER_COUNT    4
 
 static const char *const s_week_names[] = { "日", "一", "二", "三", "四", "五", "六" };
@@ -1113,13 +1113,13 @@ static esp_err_t todo_create(lv_obj_t *parent)
     lv_obj_set_style_pad_column(bento, UI_PAGE_GAP, 0);
     lv_obj_remove_flag(bento, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* ==== Left Column (252 px): Clock/Progress + Next Up ==== */
+    /* ==== Left Column (~32% width): Clock/Progress + Next Up ==== */
     lv_obj_t *left = lv_obj_create(bento);
     if (left == NULL) {
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(left);
-    lv_obj_set_width(left, 252);
+    lv_obj_set_width(left, (ui_page_inner_w() * 32) / 100);
     lv_obj_set_height(left, LV_PCT(100));
     lv_obj_set_flex_flow(left, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(left, UI_PAGE_GAP, 0);

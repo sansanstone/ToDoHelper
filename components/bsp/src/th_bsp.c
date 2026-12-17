@@ -9,34 +9,24 @@
 #include <string.h>
 
 #include "bsp/display.h"
-#include "bsp/esp32_s31_korvo.h"
+#include "bsp/esp32_p4_function_ev_board.h"
+#include "bsp/touch.h"
+#include "driver/i2c_master.h"
+#include "esp_lcd_panel_io.h"
+#include "esp_lcd_mipi_dsi.h"
+#include "esp_lcd_touch_gt911.h"
 #include "esp_lv_adapter.h"
 
 static const char *TAG = "bsp";
 
 /*
- * Display bring-up numbers.
+ * Display bring-up numbers (ESP32-P4 Function EV Board, 1024x600 MIPI-DSI).
  *
- * The RGB panel's own frame buffers live in PSRAM, but the *partial* tear-avoid
- * path allocates its LVGL draw buffer from **internal RAM** - the capability is
- * hardcoded to non-PSRAM in esp_lvgl_adapter (display_manager.c:1095):
- *
- *     draw buffer bytes = hor_res * buffer_height * 2 = 800 * H * 2
- *
- * Internal RAM on this part is only ~310 KB in total and esp_wifi_init() needs
- * one large contiguous internal block. The factory demo's H = 160 therefore ate
- * 256 KB of that 310 KB, which is fine for a demo that never starts WiFi - but
- * ToDoHelper also needs internal memory for net80211, mDNS, I2S DMA and task
- * stacks, and with H = 160 every one of them failed with ESP_ERR_NO_MEM:
- *
- *     E wifi:alloc net80211 funcs fail        -> esp_wifi_init ESP_ERR_NO_MEM
- *     E mdns_service: failed to allocate task stack
- *     E i2s_common: allocate DMA description failed
- *     E module 'ai_service' unavailable: ESP_ERR_NO_MEM
- *
- * H = 50 is the adapter's own default for the RGB profile (80 KB), leaving
- * ~215 KB for the network stack. Raising it is possible, but re-measure with the
- * heap trace in the boot log (sys_heap_log) before doing so.
+ * TRIPLE_FULL is used so that LVGL renders directly into the panel's own PSRAM
+ * frame buffers. The PARTIAL modes allocate the LVGL draw buffer from internal
+ * RAM (hardcoded non-PSRAM in esp_lvgl_adapter), which would starve the network /
+ * DMA / task-stack budget on this board. FULL mode needs the panel to have been
+ * created with exactly 3 frame buffers (CONFIG_BSP_LCD_DPI_BUFFER_NUMS=3).
  */
 #define TH_BSP_DISPLAY_BUFFER_HEIGHT 50
 /*
@@ -46,19 +36,16 @@ static const char *TAG = "bsp";
  * means LVGL has no separate draw thread. With FreeType enabled, glyph
  * rasterisation runs on this stack, and LVGL's own configuration note says
  * "If FreeType or ThorVG is enabled, it is recommended to set it to 32KB or
- * more". At 16 KB the device panicked non-deterministically as soon as the first
- * page with a FreeType font was drawn (Load access fault / Load address
- * misaligned / Stack protection fault on alternating cores).
- *
- * Note ESP_LVGL_ADAPTER_FREETYPE_SMALL_RENDER_POOL removes LVGL's build-time
- * check for exactly this, so it does not warn for you - keep the two in sync.
+ * more". Keep it internal: this task writes NVS, and a cache-disabled flash
+ * write cannot access a PSRAM stack.
  */
 #define TH_BSP_DISPLAY_TASK_STACK    (32 * 1024)
 #define TH_BSP_DISPLAY_PPA_ACCEL     true
 
 static bool s_ready;
 static lv_display_t *s_display;
-static lv_obj_t *s_dim;          /* software dimming overlay on lv_layer_top() */
+static esp_lcd_touch_handle_t s_touch;
+static esp_lcd_panel_io_handle_t s_touch_io;
 static uint8_t s_brightness = 100;
 
 /* ------------------------------------------------------------------------- */
@@ -77,70 +64,26 @@ void th_bsp_unlock(void)
 }
 
 /* ------------------------------------------------------------------------- */
-/* Brightness overlay                                                        */
+/* Brightness (real LEDC PWM backlight on the P4 Function EV Board)          */
 /* ------------------------------------------------------------------------- */
-
-static esp_err_t dim_ensure_locked(void)
-{
-    if (s_dim != NULL) {
-        return ESP_OK;
-    }
-
-    s_dim = lv_obj_create(lv_layer_top());
-    if (s_dim == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-
-    lv_obj_remove_style_all(s_dim);
-    lv_obj_set_size(s_dim, LV_PCT(100), LV_PCT(100));
-    lv_obj_set_pos(s_dim, 0, 0);
-    lv_obj_set_style_bg_color(s_dim, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(s_dim, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(s_dim, 0, 0);
-    lv_obj_set_style_radius(s_dim, 0, 0);
-    lv_obj_set_style_pad_all(s_dim, 0, 0);
-    /* Must stay transparent to touch so the dimmed UI is still usable. */
-    lv_obj_remove_flag(s_dim, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(s_dim, LV_OBJ_FLAG_SCROLLABLE);
-    return ESP_OK;
-}
-
-static esp_err_t apply_brightness_locked(uint8_t percent)
-{
-    if (percent > 100) {
-        percent = 100;
-    }
-    s_brightness = percent;
-
-    esp_err_t err = dim_ensure_locked();
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    /* 100 % -> fully transparent, 0 % -> fully black. */
-    const uint8_t opa = (uint8_t)(((100 - percent) * (int)LV_OPA_COVER) / 100);
-    lv_obj_set_style_bg_opa(s_dim, opa, 0);
-    return ESP_OK;
-}
 
 esp_err_t th_bsp_set_brightness(uint8_t percent)
 {
     if (!s_ready) {
         return ESP_ERR_INVALID_STATE;
     }
-
-    if (!th_bsp_lock(-1)) {
-        return ESP_ERR_TIMEOUT;
+    if (percent > 100) {
+        percent = 100;
     }
-    /* The overlay is also the fallback when the panel has no backlight control
-     * (BSP_LCD_BACKLIGHT is GPIO_NUM_NC on this board). */
-    esp_err_t err = apply_brightness_locked(percent);
-    th_bsp_unlock();
 
-    if (err == ESP_OK) {
-        sys_events_post(SYS_EVENT_BRIGHTNESS, &percent, sizeof(percent));
+    esp_err_t err = bsp_display_brightness_set((int)percent);
+    if (err != ESP_OK) {
+        SYS_LOGW(TAG, "backlight brightness set failed: %s", esp_err_to_name(err));
+        return err;
     }
-    return err;
+    s_brightness = percent;
+    sys_events_post(SYS_EVENT_BRIGHTNESS, &percent, sizeof(percent));
+    return ESP_OK;
 }
 
 uint8_t th_bsp_get_brightness(void)
@@ -164,54 +107,142 @@ esp_err_t th_bsp_restore_brightness(void)
 /* Init                                                                      */
 /* ------------------------------------------------------------------------- */
 
+/*
+ * GT911 touch bring-up with address auto-detection.
+ *
+ * The BSP hardcodes the 0x5D address. Some ESP32-P4 Function EV Board
+ * revisions strap the GT911 to its backup address 0x14 instead, so probe both
+ * before declaring the touch controller unavailable.
+ */
+static esp_err_t touch_try_address(i2c_master_bus_handle_t bus, uint8_t addr,
+                                   esp_lcd_touch_handle_t *ret_touch)
+{
+    const esp_lcd_touch_config_t tp_cfg = {
+        .x_max = BSP_LCD_H_RES,
+        .y_max = BSP_LCD_V_RES,
+        .rst_gpio_num = BSP_LCD_TOUCH_RST,
+        .int_gpio_num = BSP_LCD_TOUCH_INT,
+        .levels = {
+            .reset = 0,
+            .interrupt = 0,
+        },
+        .flags = {
+            .swap_xy = 0,
+#if CONFIG_BSP_LCD_TYPE_1024_600
+            .mirror_x = 1,
+            .mirror_y = 1,
+#else
+            .mirror_x = 0,
+            .mirror_y = 0,
+#endif
+        },
+    };
+    esp_lcd_panel_io_i2c_config_t io_cfg = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG();
+    io_cfg.dev_addr = addr;
+    io_cfg.scl_speed_hz = CONFIG_BSP_I2C_CLK_SPEED_HZ;
+
+    esp_lcd_panel_io_handle_t io = NULL;
+    esp_err_t err = esp_lcd_new_panel_io_i2c(bus, &io_cfg, &io);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = esp_lcd_touch_new_i2c_gt911(io, &tp_cfg, ret_touch);
+    if (err != ESP_OK) {
+        esp_lcd_panel_io_del(io);
+        return err;
+    }
+    s_touch_io = io;
+    return ESP_OK;
+}
+
+static bool touch_init(void)
+{
+    esp_err_t err = bsp_i2c_init();
+    if (err != ESP_OK) {
+        SYS_LOGW(TAG, "touch I2C init failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
+    static const uint8_t addresses[] = {
+        ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS,
+        ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP,
+    };
+    for (size_t i = 0; i < sizeof(addresses); i++) {
+        uint8_t addr = addresses[i];
+        esp_err_t perr = i2c_master_probe(bus, addr, 100);
+        if (perr != ESP_OK) {
+            SYS_LOGW(TAG, "touch probe 0x%02X: %s", addr, esp_err_to_name(perr));
+            continue;
+        }
+        SYS_LOGI(TAG, "touch ACK at 0x%02X", addr);
+        if (touch_try_address(bus, addr, &s_touch) == ESP_OK && s_touch != NULL) {
+            SYS_LOGI(TAG, "GT911 ready at 0x%02X", addr);
+            return true;
+        }
+        SYS_LOGW(TAG, "GT911 init failed at 0x%02X", addr);
+    }
+    return false;
+}
+
+static esp_err_t lcd_and_touch_init(void)
+{
+    bsp_display_config_t disp_hw = {
+        .hdmi_resolution = BSP_HDMI_RES_NONE,
+        .dsi_bus = {
+            .phy_clk_src = MIPI_DSI_PHY_CLK_SRC_DEFAULT,
+            .lane_bit_rate_mbps = BSP_LCD_MIPI_DSI_LANE_BITRATE_MBPS,
+        },
+    };
+    bsp_lcd_handles_t handles = {0};
+    esp_err_t err = bsp_display_new_with_handles(&disp_hw, &handles);
+    if (err != ESP_OK) {
+        SYS_LOGE(TAG, "display panel init failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    esp_lv_adapter_display_config_t disp_cfg = ESP_LV_ADAPTER_DISPLAY_MIPI_DEFAULT_CONFIG(
+        handles.panel, handles.io, BSP_LCD_H_RES, BSP_LCD_V_RES, ESP_LV_ADAPTER_ROTATE_0);
+    disp_cfg.tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_TRIPLE_FULL;
+    disp_cfg.profile.buffer_height = TH_BSP_DISPLAY_BUFFER_HEIGHT;
+    disp_cfg.profile.use_psram = true;
+    disp_cfg.profile.enable_ppa_accel = TH_BSP_DISPLAY_PPA_ACCEL;
+
+    s_display = esp_lv_adapter_register_display(&disp_cfg);
+    if (s_display == NULL) {
+        SYS_LOGE(TAG, "LVGL display registration failed");
+        return ESP_FAIL;
+    }
+
+    /* Touch is optional: a failed GT911 probe must not stop the UI. */
+    if (touch_init()) {
+        esp_lv_adapter_touch_config_t touch_cfg =
+            ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(s_display, s_touch);
+        touch_cfg.scale.x = 1.0f;
+        touch_cfg.scale.y = 1.0f;
+        if (esp_lv_adapter_register_touch(&touch_cfg) == NULL) {
+            SYS_LOGW(TAG, "LVGL touch registration failed");
+        }
+    } else {
+        SYS_LOGW(TAG, "touch controller unavailable");
+    }
+
+    err = esp_lv_adapter_start();
+    if (err != ESP_OK) {
+        SYS_LOGE(TAG, "LVGL adapter start failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    return ESP_OK;
+}
+
 esp_err_t th_bsp_init(void)
 {
     if (s_ready) {
         return ESP_OK;
     }
 
-    bsp_display_config_t cfg = BSP_DISPLAY_DEFAULT_CONFIG();
     /*
-     * TRIPLE_FULL rather than TRIPLE_PARTIAL.
-     *
-     * In the PARTIAL modes the adapter allocates LVGL's draw buffer from
-     * INTERNAL RAM (the capability is hardcoded, display_manager.c:1095):
-     * hor_res * buffer_height * 2 = 800 * 50 * 2 = 80 KB. With only ~310 KB of
-     * internal RAM in total and esp_wifi_init() needing a large contiguous
-     * internal block, that 80 KB left internal free at 32 KB with a *largest
-     * free block of 0 KB* - so SDMMC and I2S DMA allocation failed even though
-     * "free" looked non-zero:
-     *
-     *     E sdmmc_cmd: allocate_dma_buf: not enough mem, err=0x101
-     *     E i2s_common: i2s_alloc_dma_desc: allocate DMA description failed
-     *
-     * FULL mode reuses the panel's own PSRAM frame buffers as the LVGL draw
-     * buffers, so it costs zero internal RAM and needs no extra memory. The
-     * panel is already configured with fb_count = 3, which is what this mode
-     * requires.
-     */
-    cfg.tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_TRIPLE_FULL;
-    cfg.buffer_height = TH_BSP_DISPLAY_BUFFER_HEIGHT;
-    cfg.task_stack_size = TH_BSP_DISPLAY_TASK_STACK;
-    cfg.enable_ppa_accel = TH_BSP_DISPLAY_PPA_ACCEL;
-    cfg.enable_touch = true;
-
-    /*
-     * Take over the LVGL adapter configuration before the BSP initialises it, so
-     * the render task gets the 32 KB stack FreeType needs (AGENT.md 9.0).
-     *
-     * stack_in_psram is deliberately **false**. It was tried and it aborts the
-     * device: the UI task writes NVS (WiFi credentials from the connect button,
-     * brightness/timezone/idle from the settings page), and a flash write disables
-     * the cache - which makes a PSRAM stack unreachable:
-     *
-     *   assert failed: spi_flash_disable_interrupts_caches_and_other_cpu
-     *                 (esp_task_stack_is_sane_cache_disabled())
-     *     nvs_set_str <- sys_config_set_str <- wifi_manager_save_config
-     *     <- connect_with            SP in 0x5062_xxxx (PSRAM)
-     *
-     * The 32 KB therefore comes out of internal RAM, which is why the budget in
-     * AGENT.md 8 matters.
+     * Initialise the LVGL adapter before the BSP so the render task gets the
+     * 32 KB stack FreeType needs and the stack stays in internal RAM.
      */
     if (!esp_lv_adapter_is_initialized()) {
         esp_lv_adapter_config_t adapter_cfg = ESP_LV_ADAPTER_DEFAULT_CONFIG();
@@ -226,21 +257,19 @@ esp_err_t th_bsp_init(void)
                  (unsigned)(TH_BSP_DISPLAY_TASK_STACK / 1024));
     }
 
-    s_display = bsp_display_start_with_config(&cfg);
-    if (s_display == NULL) {
-        SYS_LOGE(TAG, "display bring-up failed");
-        return ESP_FAIL;
+    esp_err_t err = lcd_and_touch_init();
+    if (err != ESP_OK) {
+        return err;
     }
 
     s_ready = true;
 
-    /* LED and buttons are conveniences: a failure must not stop the UI. */
-    if (bsp_led_init() != ESP_OK) {
-        SYS_LOGW(TAG, "status LED unavailable");
-    } else {
-        (void)th_bsp_led_set_base(TH_BSP_LED_STANDBY);
-    }
-    if (th_bsp_buttons_start() != ESP_OK) {
+    /* The P4 Function EV Board has no status LED; the facade keeps the state
+     * machine as a no-op so business code stays board-agnostic. */
+    (void)th_bsp_led_set_base(TH_BSP_LED_STANDBY);
+
+    esp_err_t berr = th_bsp_buttons_start();
+    if (berr != ESP_OK && berr != ESP_ERR_NOT_SUPPORTED) {
         SYS_LOGW(TAG, "buttons unavailable");
     }
     if (th_bsp_idle_init() != ESP_OK) {
@@ -249,7 +278,7 @@ esp_err_t th_bsp_init(void)
 
     (void)th_bsp_restore_brightness();
 
-    SYS_LOGI(TAG, "ready: %dx%d, tear-avoid=triple-full (draw buffers in PSRAM), ppa=%d, brightness=%u%%",
+    SYS_LOGI(TAG, "ready: %dx%d MIPI-DSI, tear-avoid=triple-full (draw buffers in PSRAM), ppa=%d, brightness=%u%%",
              BSP_LCD_H_RES, BSP_LCD_V_RES, (int)TH_BSP_DISPLAY_PPA_ACCEL, s_brightness);
     return ESP_OK;
 }

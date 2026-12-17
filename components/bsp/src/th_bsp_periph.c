@@ -8,8 +8,11 @@
 
 #include <string.h>
 
-#include "bsp/esp32_s31_korvo.h"
+#include "bsp/esp32_p4_function_ev_board.h"
 #include "esp_codec_dev.h"
+#include "driver/sdmmc_host.h"
+#include "esp_vfs_fat.h"
+#include "sd_pwr_ctrl_by_on_chip_ldo.h"
 
 static const char *TAG = "bsp_periph";
 
@@ -22,39 +25,19 @@ static bool s_led_enabled = true;
 static th_bsp_led_state_t s_led_base = TH_BSP_LED_STANDBY;
 static th_bsp_led_state_t s_led_overlay = TH_BSP_LED_OFF;
 
+/* The ESP32-P4 Function EV Board has no addressable status LED. The state
+ * machine is kept (so callers do not need #ifdefs) but drives no hardware. */
 static esp_err_t led_apply(void)
 {
     if (!s_led_enabled) {
-        return bsp_led_clear();
+        return ESP_OK;
     }
-
     const th_bsp_led_state_t effective =
         (s_led_overlay != TH_BSP_LED_OFF) ? s_led_overlay : s_led_base;
-
-    if (s_led_quiet && effective != TH_BSP_LED_ERROR) {
-        return bsp_led_clear();
-    }
-
-    switch (effective) {
-    case TH_BSP_LED_OFF:
-        return bsp_led_clear();
-    case TH_BSP_LED_STANDBY:
-        return bsp_led_set_rgb(BSP_LED_STATUS, 12, 12, 16);
-    case TH_BSP_LED_WIFI:
-        return bsp_led_set_rgb(BSP_LED_STATUS, 0, 0, 36);
-    case TH_BSP_LED_SYNC:
-        return bsp_led_set_rgb(BSP_LED_STATUS, 0, 40, 40);
-    case TH_BSP_LED_ERROR:
-        return bsp_led_set_rgb(BSP_LED_STATUS, s_led_quiet ? 18 : 64, 0, 0);
-    case TH_BSP_LED_FOCUS:
-        return bsp_led_set_rgb(BSP_LED_STATUS, 24, 14, 52);
-    case TH_BSP_LED_REMINDER:
-        return bsp_led_set_rgb(BSP_LED_STATUS, 64, 34, 0);
-    case TH_BSP_LED_AI:
-        return bsp_led_set_rgb(BSP_LED_STATUS, 16, 40, 64);
-    default:
+    if (effective < TH_BSP_LED_OFF || effective > TH_BSP_LED_AI) {
         return ESP_ERR_INVALID_ARG;
     }
+    return ESP_OK;
 }
 
 esp_err_t th_bsp_led_set_base(th_bsp_led_state_t base)
@@ -102,6 +85,59 @@ void th_bsp_led_set_quiet(bool quiet)
 
 static bool s_sd_mounted;
 static char s_sd_mount_point[24];
+static sdmmc_card_t *s_sd_card;
+static sd_pwr_ctrl_handle_t s_sd_ldo;
+
+/*
+ * ESP-IDF 6.0 allows only one SDMMC host controller instance. ESP-Hosted
+ * (onboard ESP32-C6 over SDIO, slot 1) has already created and owns it before
+ * app_main() runs, so mounting the SD card on slot 0 must reuse that
+ * controller instead of calling sdmmc_host_init() again.
+ * This mirrors ESP-Hosted's mcu_hosted_sdio_sdmmc_combined example.
+ */
+static esp_err_t sdmmc_host_init_dummy(void)
+{
+    return ESP_OK;
+}
+
+static esp_err_t sdmmc_host_deinit_slot0(void)
+{
+    return sdmmc_host_deinit_slot(SDMMC_HOST_SLOT_0);
+}
+
+static esp_err_t sd_card_mount_once(void)
+{
+    sd_pwr_ctrl_ldo_config_t ldo_config = {
+        .ldo_chan_id = 4,
+    };
+    esp_err_t err = sd_pwr_ctrl_new_on_chip_ldo(&ldo_config, &s_sd_ldo);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    sdmmc_host_t host;
+    bsp_sdcard_get_sdmmc_host(SDMMC_HOST_SLOT_0, &host);
+    host.init = &sdmmc_host_init_dummy;
+    host.deinit = &sdmmc_host_deinit_slot0;
+    host.pwr_ctrl_handle = s_sd_ldo;
+
+    sdmmc_slot_config_t slot;
+    bsp_sdcard_sdmmc_get_slot(SDMMC_HOST_SLOT_0, &slot);
+
+    const esp_vfs_fat_sdmmc_mount_config_t mount_config = {
+        .format_if_mount_failed = false,
+        .max_files = 5,
+        .allocation_unit_size = 64 * 1024,
+    };
+    err = esp_vfs_fat_sdmmc_mount(BSP_SD_MOUNT_POINT, &host, &slot,
+                                  &mount_config, &s_sd_card);
+    if (err != ESP_OK) {
+        s_sd_card = NULL;
+        sd_pwr_ctrl_del_on_chip_ldo(s_sd_ldo);
+        s_sd_ldo = NULL;
+    }
+    return err;
+}
 
 /**
  * 挂载 SD 卡时重试几次。
@@ -125,14 +161,11 @@ esp_err_t th_bsp_sdcard_mount(void)
         return ESP_OK;
     }
 
-    const bsp_sdcard_config_t cfg = BSP_SDCARD_DEFAULT_CONFIG();
-    sdmmc_card_t *card = NULL;
-
     /* format_if_mount_failed stays false: silently reformatting a user's card
      * would destroy data, and requirement 12 only asks for a graceful fallback. */
     esp_err_t err = ESP_FAIL;
     for (int attempt = 1; attempt <= TH_BSP_SD_MOUNT_ATTEMPTS; attempt++) {
-        err = bsp_sdcard_mount(&cfg, &card);
+        err = sd_card_mount_once();
         if (err == ESP_OK) {
             break;
         }
@@ -147,8 +180,7 @@ esp_err_t th_bsp_sdcard_mount(void)
         return err;
     }
 
-    const char *mount = bsp_sdcard_get_mount_point();
-    strlcpy(s_sd_mount_point, mount ? mount : BSP_SDCARD_MOUNT_POINT, sizeof(s_sd_mount_point));
+    strlcpy(s_sd_mount_point, BSP_SD_MOUNT_POINT, sizeof(s_sd_mount_point));
     s_sd_mounted = true;
 
     SYS_LOGI(TAG, "SD mounted at %s", s_sd_mount_point);
@@ -160,7 +192,15 @@ esp_err_t th_bsp_sdcard_unmount(void)
     if (!s_sd_mounted) {
         return ESP_OK;
     }
-    esp_err_t err = bsp_sdcard_unmount();
+    esp_err_t err = esp_vfs_fat_sdcard_unmount(BSP_SD_MOUNT_POINT, s_sd_card);
+    if (s_sd_ldo != NULL) {
+        esp_err_t lerr = sd_pwr_ctrl_del_on_chip_ldo(s_sd_ldo);
+        s_sd_ldo = NULL;
+        if (err == ESP_OK) {
+            err = lerr;
+        }
+    }
+    s_sd_card = NULL;
     if (err == ESP_OK) {
         s_sd_mounted = false;
         s_sd_mount_point[0] = '\0';
@@ -193,6 +233,9 @@ esp_err_t th_bsp_audio_init(void)
     }
     s_audio_initialized = true;
 
+    /* ES8311 codec + I2S on the P4 Function EV Board. The codec drivers
+     * reconfigure the I2S clock/slot when voice_service opens a 48 kHz stereo
+     * stream, so the BSP default format here does not constrain playback. */
     esp_err_t err = bsp_audio_init(NULL);
     if (err != ESP_OK) {
         SYS_LOGW(TAG, "I2S init failed: %s", esp_err_to_name(err));

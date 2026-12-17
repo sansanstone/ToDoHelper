@@ -1,17 +1,18 @@
 # This file was generated using idf.py save-defconfig or menuconfig [D] key. It can be edited manually.
-# Espressif IoT Development Framework (ESP-IDF) 6.1.0 Project Minimal Configuration
+# Espressif IoT Development Framework (ESP-IDF) 6.0.0 Project Minimal Configuration
 #
 # default:
-CONFIG_IDF_TARGET="esp32s31"
+CONFIG_IDF_TARGET="esp32p4"
+# This board has an ESP32-P4 rev v1.0 chip; IDF 6.0 defaults to supporting
+# rev >=3.1 only, which produces a bootloader rejected by esptool on v1.0.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_SPIRAM=y
-CONFIG_SPIRAM_SPEED_250M=y
-CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 CONFIG_SPIRAM_MEMTEST=n
-CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=12768
 
 # The shared system event task handles WiFi/IP events, and the IDF WiFi logging
@@ -32,8 +33,6 @@ CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
 # and leaves internal RAM available for the allocations that genuinely require it
 # (MALLOC_CAP_DMA descriptors, task stacks, net80211's large blocks).
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
-CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
-CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY=y
 # WiFi 静态收发缓冲：16 → 10（IDF 在不用 PSRAM-for-WiFi 时的默认值）。
 #
 # esp32s31 的 WiFi 适配层把静态队列存储和所有 DMA 缓冲**硬钉在内部 RAM**
@@ -179,16 +178,19 @@ CONFIG_LV_FONT_MONTSERRAT_24=y
 CONFIG_LV_FONT_MONTSERRAT_32=y
 CONFIG_LV_FONT_MONTSERRAT_46=y
 
-# Camera: not used by ToDoHelper, but the read-only Korvo BSP requires esp_video/esp_cam_sensor.
-CONFIG_ESP_VIDEO_ENABLE_SPI_VIDEO_DEVICE=n
-CONFIG_CAMERA_OV3660=y
-CONFIG_CAMERA_OV3660_DVP_RGB565_BE_240X240_24FPS=y
-CONFIG_CAMERA_OV3660_DVP_DEFAULT_FMT_RGB565_BE_240X240_24FPS=y
-CONFIG_CAMERA_SC101IOT=y
-CONFIG_CAMERA_SC101IOT_DVP_YUV422_640X480_15FPS=y
-CONFIG_CAMERA_SC101IOT_DVP_YUV422_1280X720_15FPS=n
-CONFIG_CAMERA_SC101IOT_DVP_YUV422_DEFAULT_FMT_YUV422_640X480_15FPS=y
-CONFIG_USB_HOST_HUBS_SUPPORTED=y
+# ESP32-P4 Function EV Board: 1024x600 MIPI-DSI LCD, 3 panel frame buffers
+# so the LVGL adapter can run TRIPLE_FULL (draw buffers in PSRAM, no internal RAM).
+CONFIG_BSP_LCD_TYPE_1024_600=y
+CONFIG_BSP_LCD_DPI_BUFFER_NUMS=3
+
+# Onboard ESP32-C6 provides Wi-Fi over SDIO via esp_hosted. The host MCU is
+# ESP32-P4; esp_wifi_remote (slave target defaults to ESP32-C6 on P4) routes
+# esp_wifi APIs to the C6. esp_hosted auto-initialises before app_main().
+CONFIG_ESP_HOSTED=y
+CONFIG_ESP_HOSTED_HOST_FEAT_RPC=y
+CONFIG_ESP_HOSTED_HOST_FEAT_RPC_EXT_V2=y
+CONFIG_ESP_HOSTED_HOST_FEAT_SYSTEM=y
+CONFIG_ESP_HOSTED_HOST_FEAT_WIFI=y
 
 # Debug shell (development aid): text-command interface at /api/v1/debug/exec
 # so the UI can be inspected and driven remotely. Off in a shipped build; see
@@ -215,4 +217,3 @@ CONFIG_SR_WN_WN10_NIHAOXIAOZHI=y
 # model 分区 4 MB 放不下「什么都选」。
 # CONFIG_SR_MN_EN_MULTINET7 is not set
 # CONFIG_SR_MN_CN_MULTINET7_QUANT is not set
-

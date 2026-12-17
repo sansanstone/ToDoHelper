@@ -323,7 +323,8 @@ void sync_server_ip_url(char *out, size_t len)
      * the friendly name when mDNS is on, plus the IP the user can always type.
      */
     char ip[16] = { 0 };
-    if (wifi_manager_get_ip(ip, sizeof(ip)) != ESP_OK || ip[0] == '\0') {
+    if (wifi_manager_get_ip(ip, sizeof(ip)) != ESP_OK || ip[0] == '\0' ||
+        strcmp(ip, "0.0.0.0") == 0) {
         snprintf(out, len, "（未连接 WiFi）");
         return;
     }
@@ -583,7 +584,7 @@ static esp_err_t device_info_get_handler(httpd_req_t *req)
     wifi_mgr_state_t wifi_state = WIFI_MGR_DISCONNECTED;
     (void)wifi_manager_get_state(&wifi_state);
 
-    cJSON_AddStringToObject(root, "model", "ESP32-S31-Korvo");
+    cJSON_AddStringToObject(root, "model", "ESP32-P4-Function-EV-Board");
     cJSON_AddNumberToObject(root, "cores", chip.cores);
     cJSON_AddStringToObject(root, "app_name", app->project_name);
     cJSON_AddStringToObject(root, "version", app->version);
@@ -824,6 +825,11 @@ static esp_err_t device_control_get_handler(httpd_req_t *req)
     return reply_control_state(req, ui_page_current(), false, false);
 }
 
+static void remote_page_switch_async(void *arg)
+{
+    (void)ui_page_switch((ui_page_id_t)(intptr_t)arg);
+}
+
 static esp_err_t device_control_post_handler(httpd_req_t *req)
 {
     char *body = NULL;
@@ -905,8 +911,8 @@ static esp_err_t device_control_post_handler(httpd_req_t *req)
     const cJSON *j_idle_bright = cJSON_GetObjectItemCaseSensitive(root, "idle_bright");
     if (cJSON_IsNumber(j_idle_bright)) {
         int val = j_idle_bright->valueint;
-        if (val < 5) {
-            val = 5;
+        if (val < 0) {
+            val = 0;
         } else if (val > 100) {
             val = 100;
         }
@@ -989,7 +995,7 @@ static esp_err_t device_control_post_handler(httpd_req_t *req)
             has_idle_override = true;
             idle_override = true;
         } else {
-            (void)ui_page_switch(target);
+            (void)ui_run_async(remote_page_switch_async, (void *)(intptr_t)target);
             th_bsp_report_activity();
             reported_page = target;
             has_idle_override = true;
@@ -1489,7 +1495,7 @@ esp_err_t sync_server_start(const sync_server_config_t *cfg)
     /* Only the catch-all handler is registered, but leave a little headroom. */
     http_cfg.max_uri_handlers = 4;
     http_cfg.max_open_sockets = 5;
-    http_cfg.stack_size = 6144;
+    http_cfg.stack_size = 8192;
     http_cfg.recv_wait_timeout = 5;
     http_cfg.send_wait_timeout = 5;
 

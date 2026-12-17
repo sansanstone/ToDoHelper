@@ -16,12 +16,13 @@
 #      requirement 8.8 only forbids routine logs and backups). Stale after a
 #      rotation, hence second.
 #
-# Usage:  TOK=$(bash tools/dsh_debug_probe.sh --token [COM34])
+# Usage:  TOK=$(bash tools/dsh_debug_probe.sh --token [COM32])
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PORT="${2:-COM34}"
-PY=/c/Espressif/tools/python/v6.1/venv/Scripts/python.exe
+PORT="${2:-COM32}"
+TOOLS_DIR="${IDF_TOOLS_PATH:-$HOME/.espressif}"
+PY="$TOOLS_DIR/python_env/idf6.0_py3.11_env/Scripts/python.exe"
 
 # --- 2. newest capture that contains a token line -------------------------
 from_log() {
@@ -43,9 +44,8 @@ from_nvs() {
 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \
       "Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; \
-       . 'C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1' *> \$null; \
-       & 'C:\Espressif\tools\python\v6.1\venv\Scripts\python.exe' -m esptool \
-         --chip esp32s31 -p $PORT -b 921600 \
+       & '$(cygpath -w "$PY")' -m esptool \
+         --chip esp32p4 -p $PORT -b 921600 \
          --before no-reset --after no-reset \
          read-flash 0x9000 0x6000 '$(cygpath -w "$tmp/nvs.bin")' *> \$null" >/dev/null 2>&1 || true
 

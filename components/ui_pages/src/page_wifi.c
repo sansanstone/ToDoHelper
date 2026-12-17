@@ -55,8 +55,8 @@ static const char *TAG = "page_wifi";
 #define WIFI_ROW_GAP         6
 #define WIFI_ROW_PITCH       (WIFI_ROW_HEIGHT + WIFI_ROW_GAP)
 #define WIFI_WINDOW_BUFFER   1
-#define WIFI_WINDOW_MAX_ROWS 10
-#define WIFI_FALLBACK_VIEW_H 280
+#define WIFI_WINDOW_MAX_ROWS 12
+#define WIFI_FALLBACK_VIEW_H 380
 
 /* ------------------------------------------------------------------------ */
 /* Page widgets & state                                                      */
@@ -990,7 +990,7 @@ static esp_err_t build_left_card(lv_obj_t *split)
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(card);
-    lv_obj_set_width(card, 272);
+    lv_obj_set_width(card, (ui_page_inner_w() * 35) / 100);
     lv_obj_set_height(card, LV_PCT(100));
     page_style_surface(card, UI_CARD_RADIUS);
     lv_obj_set_style_pad_all(card, 16, 0);

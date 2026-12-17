@@ -8,20 +8,20 @@
  * @file page_site.c
  * @brief Personal site page: two full-bleed horizontal-swipe tiles via lv_tileview.
  *
- * Canvas inside 772x408 usable area (pad_row = 10):
+ * Geometry is computed dynamically from ui_screen_width() / ui_screen_height()
+ * (1024x600 -> 996x528 usable canvas, pad_row = 10):
  *   - Header (44 px): [Back] [ 热力图 | 博客 ] tab pill + domain + status pill + [刷新]
- *   - lv_tileview (772x354 px, horizontal swipe Tile 0 <-> Tile 1):
- *     * Tile 0 (772x354 px):
+ *   - lv_tileview (horizontal swipe Tile 0 <-> Tile 1):
+ *     * Tile 0:
  *       - Profile Hero (62 px): 60x60 circular avatar (or initials) + @user / site +
  *         stats line + [ 近6月 | 全年 ] mode toggle
- *       - Large single-object custom-drawn heatmap (746x206 = 20 px month + 186 px grid):
- *         - 6M default: 26 cols x 7 rows, 22x22 px cells, 5 px gap (697x184)
- *         - 1Y full:    52 cols x 7 rows, 12x22 px cells, 2x5 px gap (726x184)
+ *       - Large single-object custom-drawn heatmap (auto-scaled cell/gap sizing):
+ *         - 6M default: 26 cols x 7 rows
+ *         - 1Y full:    52 cols x 7 rows
  *       - Bottom row (24 px): selected day detail + color legend + swipe hint
- *     * Tile 1 (772x354 px):
+ *     * Tile 1:
  *       - Blog header: "博客文章" + count pill + [JSON / RSS] pill + swipe hint
- *       - Vertical scrollable card list (3 full cards visible, description preview,
- *         short-click opens full detail modal overlay)
+ *       - Vertical scrollable card list (short-click opens full detail modal overlay)
  */
 
 #include "pages_internal.h"
@@ -35,14 +35,25 @@
 
 static const char *TAG = "page_site";
 
-/* Heatmap geometry inside Tile 0 (card width 772, border 2, pad_hor 12 -> 746 px) */
+/* Heatmap geometry inside Tile 0 (card border 2 + pad_hor 24 = 26 px). */
 #define HM_MAX_COLS      52
 #define HM_ROWS          7
 #define HM_LEFT_AXIS_W   19
 #define HM_MONTH_H       20
-#define HM_CELLS_H       186
-#define HM_OBJ_W         746
-#define HM_OBJ_H         (HM_MONTH_H + HM_CELLS_H) /* 206 */
+
+static int32_t hm_obj_w(void)
+{
+    const int32_t w = ui_page_inner_w() - 26;
+    return (w > 200) ? w : 746;
+}
+
+static int32_t hm_obj_h(void)
+{
+    /* Inner h minus header (44) + parent pad_row (10) + card pad/border (30)
+     * + prof_row (62) + gh_bot (24) + 2*pad_row (24) = 194 px. */
+    const int32_t h = ui_page_inner_h() - UI_TOUCH_MIN - 10 - 30 - 62 - 24 - 24;
+    return (h > 140) ? h : 206;
+}
 
 typedef struct {
     int cols;
@@ -54,7 +65,9 @@ typedef struct {
     int step_y;
     int radius;
     int grid_w;
+    int grid_h;
     int grid_x_ofs;
+    int grid_y_ofs;
 } hm_geom_t;
 
 /* Large snapshots & avatar RGB565 buffer live in PSRAM BSS (LVGL task only). */
@@ -119,35 +132,46 @@ static bool s_manual_refresh_pending;
 
 static hm_geom_t current_hm_geom(void)
 {
+    const int avail_w = (int)hm_obj_w() - HM_LEFT_AXIS_W;
+    const int avail_h = (int)hm_obj_h() - HM_MONTH_H;
+    const int cols = s_full_year ? 52 : 26;
+    const int gap_x = s_full_year ? ((avail_w >= 850) ? 3 : 2)
+                                  : ((avail_w >= 850) ? 6 : 5);
+    const int gap_y = (avail_h >= 240) ? 6 : 5;
+
+    int cell_w = (avail_w - (cols - 1) * gap_x) / cols;
+    if (cell_w < 8) cell_w = 8;
+
+    int max_ch = (avail_h - (HM_ROWS - 1) * gap_y) / HM_ROWS;
+    if (max_ch < 14) max_ch = 14;
+
+    int cell_h;
     if (s_full_year) {
-        const int gw = 52 * 14 - 2; /* 726 */
-        const hm_geom_t g = {
-            .cols = 52,
-            .cell_w = 12,
-            .cell_h = 22,
-            .gap_x = 2,
-            .gap_y = 5,
-            .step_x = 14,
-            .step_y = 27,
-            .radius = 3,
-            .grid_w = gw,
-            .grid_x_ofs = 0,
-        };
-        return g;
+        cell_h = (max_ch > 36) ? 36 : max_ch;
+    } else {
+        cell_h = (cell_w < max_ch) ? cell_w : max_ch;
     }
-    const int gw = 26 * 27 - 5; /* 697 */
-    const int avail = HM_OBJ_W - HM_LEFT_AXIS_W;
+
+    const int step_x = cell_w + gap_x;
+    const int step_y = cell_h + gap_y;
+    const int gw = cols * step_x - gap_x;
+    const int gh = HM_ROWS * step_y - gap_y;
+    const int radius = s_full_year ? ((cell_w >= 14) ? 4 : 3)
+                                   : ((cell_w >= 26) ? 6 : 5);
+
     const hm_geom_t g = {
-        .cols = 26,
-        .cell_w = 22,
-        .cell_h = 22,
-        .gap_x = 5,
-        .gap_y = 5,
-        .step_x = 27,
-        .step_y = 27,
-        .radius = 5,
+        .cols = cols,
+        .cell_w = cell_w,
+        .cell_h = cell_h,
+        .gap_x = gap_x,
+        .gap_y = gap_y,
+        .step_x = step_x,
+        .step_y = step_y,
+        .radius = radius,
         .grid_w = gw,
-        .grid_x_ofs = (avail > gw) ? ((avail - gw) / 2) : 0,
+        .grid_h = gh,
+        .grid_x_ofs = (avail_w > gw) ? ((avail_w - gw) / 2) : 0,
+        .grid_y_ofs = (avail_h > gh) ? ((avail_h - gh) / 2) : 0,
     };
     return g;
 }
@@ -335,7 +359,7 @@ static void heatmap_draw_cb(lv_event_t *e)
     lv_obj_get_coords(obj, &obj_coords);
 
     const int32_t grid_x0 = obj_coords.x1 + HM_LEFT_AXIS_W + g.grid_x_ofs;
-    const int32_t grid_y0 = obj_coords.y1 + HM_MONTH_H;
+    const int32_t grid_y0 = obj_coords.y1 + HM_MONTH_H + g.grid_y_ofs;
     const lv_font_t *sm_font = ui_font(UI_FONT_SMALL);
 
     /* 1. Left weekday labels (一 / 三 / 五) */
@@ -463,8 +487,8 @@ static void heatmap_clicked_cb(lv_event_t *e)
 
     const hm_geom_t g = current_hm_geom();
     const int32_t rx = pt.x - (coords.x1 + HM_LEFT_AXIS_W + g.grid_x_ofs);
-    const int32_t ry = pt.y - (coords.y1 + HM_MONTH_H);
-    if (rx < -4 || ry < -4 || rx > g.grid_w + 4 || ry > HM_CELLS_H + 4) {
+    const int32_t ry = pt.y - (coords.y1 + HM_MONTH_H + g.grid_y_ofs);
+    if (rx < -4 || ry < -4 || rx > g.grid_w + 4 || ry > g.grid_h + 4) {
         return;
     }
 
@@ -625,15 +649,22 @@ static void post_row_clicked_cb(lv_event_t *e)
     lv_obj_add_event_cb(ov, detail_backdrop_cb, LV_EVENT_CLICKED, NULL);
     s_detail_overlay = ov;
 
+    const int32_t sw = ui_screen_width();
+    const int32_t sh = ui_screen_height();
+    int32_t card_w = (sw > 0) ? ((sw * 72) / 100) : 600;
+    if (card_w > 760) card_w = 760;
+    const int32_t max_h = (sh > 0) ? ((sh * 84) / 100) : 420;
+    const int32_t desc_max_h = (sh > 0) ? ((sh * 38) / 100) : 160;
+
     lv_obj_t *card = lv_obj_create(ov);
     if (card == NULL) {
         detail_close();
         return;
     }
     lv_obj_remove_style_all(card);
-    lv_obj_set_width(card, 600);
+    lv_obj_set_width(card, card_w);
     lv_obj_set_height(card, LV_SIZE_CONTENT);
-    lv_obj_set_style_max_height(card, 420, 0);
+    lv_obj_set_style_max_height(card, max_h, 0);
     page_style_surface(card, UI_CARD_RADIUS + 2);
     lv_obj_set_style_border_color(card, UI_COLOR_BORDER_STRONG, 0);
     lv_obj_set_style_pad_all(card, 22, 0);
@@ -678,7 +709,7 @@ static void post_row_clicked_cb(lv_event_t *e)
     lv_obj_remove_style_all(desc_box);
     lv_obj_set_width(desc_box, LV_PCT(100));
     lv_obj_set_height(desc_box, LV_SIZE_CONTENT);
-    lv_obj_set_style_max_height(desc_box, 160, 0);
+    lv_obj_set_style_max_height(desc_box, desc_max_h, 0);
     lv_obj_set_scroll_dir(desc_box, LV_DIR_VER);
     lv_obj_add_flag(desc_box, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -1138,13 +1169,13 @@ static esp_err_t build_tile_github(lv_obj_t *tile)
 
     update_mode_buttons();
 
-    /* 2. Single-object custom-drawn large heatmap (20 px month + 186 px grid) */
+    /* 2. Single-object custom-drawn large heatmap */
     s_heatmap = lv_obj_create(gh_card);
     if (s_heatmap == NULL) {
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(s_heatmap);
-    lv_obj_set_size(s_heatmap, HM_OBJ_W, HM_OBJ_H);
+    lv_obj_set_size(s_heatmap, hm_obj_w(), hm_obj_h());
     lv_obj_remove_flag(s_heatmap, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s_heatmap, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_heatmap, heatmap_draw_cb, LV_EVENT_DRAW_MAIN, NULL);

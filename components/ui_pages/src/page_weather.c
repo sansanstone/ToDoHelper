@@ -479,9 +479,10 @@ static void weather_content_build(void)
     lv_label_set_text(s_cond_label, "--");
 
     /* Framed icon tile on right of Hero */
+    const int32_t icon_box_sz = (ui_screen_height() >= 560) ? 124 : 108;
     lv_obj_t *icon_box = lv_obj_create(hero_main);
     lv_obj_remove_style_all(icon_box);
-    lv_obj_set_size(icon_box, 108, 108);
+    lv_obj_set_size(icon_box, icon_box_sz, icon_box_sz);
     lv_obj_set_style_bg_color(icon_box, UI_COLOR_PILL_BG, 0);
     lv_obj_set_style_bg_opa(icon_box, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(icon_box, 1, 0);
@@ -530,7 +531,7 @@ static void weather_content_build(void)
         return;
     }
     lv_obj_remove_style_all(metrics_col);
-    lv_obj_set_width(metrics_col, 248);
+    lv_obj_set_width(metrics_col, (ui_page_inner_w() * 32) / 100);
     lv_obj_set_height(metrics_col, LV_PCT(100));
     lv_obj_set_flex_flow(metrics_col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(metrics_col, 10, 0);
@@ -551,7 +552,7 @@ static void weather_content_build(void)
     }
     lv_obj_remove_style_all(s_fc_row);
     lv_obj_set_width(s_fc_row, LV_PCT(100));
-    lv_obj_set_height(s_fc_row, 96);
+    lv_obj_set_height(s_fc_row, (ui_screen_height() >= 560) ? 118 : 96);
     lv_obj_set_flex_flow(s_fc_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(s_fc_row, 10, 0);
     lv_obj_remove_flag(s_fc_row, LV_OBJ_FLAG_SCROLLABLE);

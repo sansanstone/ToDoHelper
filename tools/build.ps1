@@ -1,4 +1,4 @@
-# Build helper for ToDoHelper — the Windows-side half of tools/build.sh.
+﻿# Build helper for ToDoHelper — the Windows-side half of tools/build.sh.
 #
 # WHY THIS FILE EXISTS
 # --------------------
@@ -55,13 +55,34 @@ foreach ($v in 'MSYSTEM', 'OSTYPE', 'MSYS', 'MINGW_PREFIX', 'MSYSTEM_PREFIX', 'M
 }
 
 # --- activate the ESP-IDF environment ----------------------------------------
-. 'C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1' | Out-Null
+# ESP-IDF 6.0 is installed at D:\esp\v6.0\esp-idf with its tools in
+# %USERPROFILE%\.espressif (esp32p4 target). export.ps1 only exports the
+# environment into this process; the venv's python is put first on PATH so the
+# profile's own "python" lookup resolves to the IDF venv.
+$idfPath   = 'D:\esp\v6.0\esp-idf'
+$toolsPath = if ($env:IDF_TOOLS_PATH) { $env:IDF_TOOLS_PATH } else { Join-Path $env:USERPROFILE '.espressif' }
+$env:IDF_PATH = $idfPath
+$env:IDF_TOOLS_PATH = $toolsPath
+if (-not $env:IDF_GITHUB_ASSETS) { $env:IDF_GITHUB_ASSETS = 'dl.espressif.com/github_assets' }
+# This IDF checkout has no git submodules populated (GitHub is unreachable);
+# the sources actually needed by the build (tlsf, unity, CMock, protobuf-c)
+# were extracted manually. Skip the automatic submodule init check, which
+# would otherwise try to clone every missing submodule from GitHub.
+if (-not $env:IDF_SKIP_CHECK_SUBMODULES) { $env:IDF_SKIP_CHECK_SUBMODULES = '1' }
+
+$python = Join-Path $toolsPath 'python_env\idf6.0_py3.11_env\Scripts\python.exe'
+if (-not (Test-Path $python)) { throw "ESP-IDF 6.0 python venv not found: $python" }
+$env:PATH = (Split-Path -Parent $python) + ';' + $env:PATH
+& (Join-Path $idfPath 'export.ps1') | Out-Null
 
 $ProjectDir = Split-Path -Parent $PSScriptRoot
 Set-Location $ProjectDir
 
-$python = 'C:\Espressif\tools\python\v6.1\venv\Scripts\python.exe'
-$idfPy  = 'D:\ESP-IDF\v6.1\esp-idf\tools\idf.py'
+$idfPy  = Join-Path $idfPath 'tools\idf.py'
+
+# Apply IDF 6.0 compatibility fixes to managed components (idempotent).
+& $python (Join-Path $PSScriptRoot 'patch_idf60_components.py') *> $null
+if ($LASTEXITCODE -ne 0) { throw 'patch_idf60_components.py failed' }
 
 if (-not $IdfArgs -or $IdfArgs.Count -eq 0) { $IdfArgs = @('build') }
 

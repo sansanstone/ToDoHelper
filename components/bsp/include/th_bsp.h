@@ -6,16 +6,17 @@
 
 /**
  * @file th_bsp.h
- * @brief L1 board facade for ESP32-S31-Korvo.
+ * @brief L1 board facade for ESP32-P4 Function EV Board (P4 + onboard C6).
  *
  * Business components must go through this facade instead of calling the
- * out-of-tree Korvo BSP directly, so the board can be swapped in one place.
+ * board BSP directly, so the board can be swapped in one place.
  *
- * The symbol prefix is `th_bsp_` (not `bsp_`) because the out-of-tree Korvo BSP
+ * The symbol prefix is `th_bsp_` (not `bsp_`) because the BSP
  * already exports `bsp_display_*` / `bsp_sdcard_*` / `bsp_led_*`.
  *
- * Display bring-up goes through the existing esp_lvgl_adapter chain: ToDoHelper
- * must never re-initialise the LCD, touch, tear-avoidance or LVGL task itself.
+ * Display bring-up registers the BSP's MIPI-DSI panel and GT911 touch with
+ * esp_lvgl_adapter; the adapter owns the LVGL task, tear-avoidance and input
+ * devices.
  */
 
 #pragma once
@@ -45,11 +46,11 @@ typedef enum {
 } th_bsp_led_state_t;
 
 /**
- * @brief Bring up display + LVGL + touch, then LED and buttons. Idempotent.
+ * @brief Bring up display + LVGL + touch, then the idle watchdog. Idempotent.
  *
- * Uses the same configuration as the factory demo baseline: 800x480 RGB panel,
- * triple-partial tear avoidance, 160 px draw buffer, 16 KB display task stack,
- * PPA acceleration enabled.
+ * 1024x600 MIPI-DSI panel (EK79007) + GT911 touch, triple-full tear avoidance
+ * so the LVGL draw buffers are the panel's PSRAM frame buffers, PPA acceleration
+ * enabled, and a 32 KB internal-RAM render task stack for FreeType.
  */
 esp_err_t th_bsp_init(void);
 
@@ -68,13 +69,12 @@ void th_bsp_unlock(void);
 /* ---- Brightness -------------------------------------------------------- */
 
 /**
- * @brief Software brightness in percent (0..100).
+ * @brief Backlight brightness in percent (0..100).
  *
- * This board's backlight pin is NC, so real PWM dimming is impossible. The
- * facade dims with a black overlay on lv_layer_top() instead, which also keeps
- * the panel content (and the touch path) intact.
+ * The P4 Function EV Board drives its backlight with LEDC PWM, so this is real
+ * hardware dimming. The value is persisted via SYS_EVENT_BRIGHTNESS.
  *
- * May be called from any task; takes the LVGL lock internally.
+ * May be called from any task.
  */
 esp_err_t th_bsp_set_brightness(uint8_t percent);
 
@@ -86,7 +86,7 @@ esp_err_t th_bsp_restore_brightness(void);
 
 /* ---- Input ------------------------------------------------------------- */
 
-/** @brief Register the ADC buttons; each click posts SYS_EVENT_BUTTON. */
+/** @brief Buttons are not present on the P4 Function EV Board (returns ESP_ERR_NOT_SUPPORTED). */
 esp_err_t th_bsp_buttons_start(void);
 
 /**
@@ -127,7 +127,7 @@ void th_bsp_idle_set_touch_wake(bool enabled);
 /** @brief Current touch-wake enable flag (default true). */
 bool th_bsp_idle_get_touch_wake(void);
 
-/* ---- Status LED -------------------------------------------------------- */
+/* ---- Status LED (no-op state machine: the P4 board has no status LED) --- */
 
 /**
  * @brief Set a transient LED overlay (FOCUS/SYNC/REMINDER/AI/ERROR).

@@ -122,9 +122,15 @@ static lv_obj_t *alert_card_begin(const char *eyebrow, const char *title, const 
     lv_obj_add_flag(ov, LV_OBJ_FLAG_CLICKABLE);
     s_alert_overlay = ov;
 
+    const int32_t sw = ui_screen_width();
+    int32_t card_w = (sw > 0) ? ((sw * 58) / 100) : 480;
+    if (card_w > 600) {
+        card_w = 600;
+    }
+
     lv_obj_t *card = lv_obj_create(ov);
     lv_obj_remove_style_all(card);
-    lv_obj_set_width(card, 480);
+    lv_obj_set_width(card, card_w);
     lv_obj_set_height(card, LV_SIZE_CONTENT);
     page_style_surface(card, UI_CARD_RADIUS + 2);
     lv_obj_set_style_border_color(card, accent, 0);

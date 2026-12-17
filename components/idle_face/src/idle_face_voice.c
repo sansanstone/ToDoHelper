@@ -104,13 +104,16 @@ esp_err_t idle_face_voice_attach(lv_obj_t *canvas)
         return ESP_ERR_INVALID_ARG;
     }
 
+    const int32_t sw = ui_screen_width();
+    const int32_t panel_w = (sw > 0) ? ((sw * 88) / 100) : 720;
+
     lv_obj_t *panel = lv_obj_create(canvas);
     if (panel == NULL) {
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(panel);
-    lv_obj_set_size(panel, 720, 108);
-    lv_obj_align(panel, LV_ALIGN_BOTTOM_MID, 0, -10);
+    lv_obj_set_size(panel, panel_w, 112);
+    lv_obj_align(panel, LV_ALIGN_BOTTOM_MID, 0, -14);
     lv_obj_set_style_bg_color(panel, lv_color_hex(0x101216), 0);
     lv_obj_set_style_bg_opa(panel, 210, 0);
     lv_obj_set_style_border_color(panel, lv_color_hex(0x282C34), 0);
@@ -150,7 +153,7 @@ esp_err_t idle_face_voice_attach(lv_obj_t *canvas)
     lv_obj_t *tlbl = lv_label_create(panel);
     if (tlbl == NULL) return ESP_ERR_NO_MEM;
     lv_label_set_text(tlbl, "");
-    lv_obj_set_width(tlbl, 680);
+    lv_obj_set_width(tlbl, LV_PCT(100));
     lv_label_set_long_mode(tlbl, LV_LABEL_LONG_DOT);
     lv_obj_set_style_max_height(tlbl, 54, 0);
     lv_obj_set_style_text_font(tlbl, ui_font(UI_FONT_BODY), 0);

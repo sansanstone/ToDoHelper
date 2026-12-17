@@ -88,6 +88,26 @@ void page_style_textarea(lv_obj_t *ta);
 void page_style_surface(lv_obj_t *obj, int32_t radius);
 
 /**
+ * @brief Usable inner page width/height inside a standard page container.
+ *
+ * Derived from ui_screen_width() / ui_screen_height() so pages adapt to the
+ * active panel (e.g. 1024x600) without hardcoding 800x480.
+ */
+static inline int32_t ui_page_inner_w(void)
+{
+    const int32_t sw = ui_screen_width();
+    return (sw > 2 * UI_PAGE_PAD) ? (sw - 2 * UI_PAGE_PAD) : (800 - 2 * UI_PAGE_PAD);
+}
+
+static inline int32_t ui_page_inner_h(void)
+{
+    const int32_t sh = ui_screen_height();
+    const int32_t sb = ui_statusbar_height();
+    return (sh > sb + 2 * UI_PAGE_PAD) ? (sh - sb - 2 * UI_PAGE_PAD)
+                                       : (480 - sb - 2 * UI_PAGE_PAD);
+}
+
+/**
  * @brief Create an on-screen keyboard with the project's shared styling.
  *
  * Every keyboard must be created through this so they all look identical. LVGL's

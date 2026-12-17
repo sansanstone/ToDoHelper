@@ -6,15 +6,16 @@
 
 /**
  * @file page_home.c
- * @brief Full-screen zero-scroll Bento-box home dashboard (800x480 dark gallery).
+ * @brief Full-screen zero-scroll Bento-box home dashboard (dark gallery).
  *
- * Layout inside the 772x412 inner canvas (800x480 - 44 status bar - 14/12 pad):
- *   Row 1 (236 px):
- *     - Left column (312 px): Hero Clock card (148 px) + Weather card (76 px)
- *     - Right column (448 px): Today Todo Bento card (236 px, up to 3 items)
- *   Row 2 (164 px):
- *     - Four Bento feature cards (152 px each): AI Chat / Words / Calendar / Site
- *     - Right utility stack (116 px): WiFi (76 px) + Settings (76 px)
+ * Geometry is computed dynamically from ui_screen_width() / ui_screen_height()
+ * (1024x600 -> 996x532 inner canvas after 44 px status bar and 14/12 pad):
+ *   Row 1 (~58% height):
+ *     - Left column (~40% width): Hero Clock card + Weather card
+ *     - Right column (remaining width): Today Todo Bento card (up to 4 items)
+ *   Row 2 (~42% height):
+ *     - Four equal flex-grow Bento feature cards: AI Chat / Words / Calendar / Site
+ *     - Right utility stack (~15% width): WiFi + Settings
  *
  * Every dynamic label/colour/visibility is dirty-checked and gated by a cheap
  * fingerprint so 1 Hz ticks repaint zero pixels while idle (AGENT.md 9.0.1.1).
@@ -36,21 +37,66 @@
 
 static const char *TAG = "page_home";
 
-/* Exact Bento grid geometry (inner canvas: 772 x 412 px, gap = 12 px). */
+/* Dynamic Bento grid geometry derived from ui_screen_width()/ui_screen_height(). */
 #define BENTO_GAP               12
-#define BENTO_TOP_H             236
-#define BENTO_BOT_H             164
-#define BENTO_LEFT_W            312
-#define BENTO_CLOCK_H           148
-#define BENTO_WEATHER_H         76
-#define BENTO_TODAY_W           448
-#define BENTO_FEAT_W            152
-#define BENTO_UTIL_W            116
-#define BENTO_UTIL_CARD_H       76
-
-#define HOME_TODAY_MAX_ITEMS    3
+#define HOME_TODAY_MAX_ITEMS    4
 #define HOME_AI_POLL_TICKS      5
 #define HOME_WORD_TIME_BUCKET   300
+
+typedef struct {
+    int32_t inner_w;
+    int32_t inner_h;
+    int32_t top_h;
+    int32_t bot_h;
+    int32_t left_w;
+    int32_t clock_h;
+    int32_t weather_h;
+    int32_t today_w;
+    int32_t util_w;
+    int32_t util_card_h;
+    int today_max_items;
+} home_geom_t;
+
+static home_geom_t s_geom;
+
+static home_geom_t compute_home_geom(void)
+{
+    int32_t sw = ui_screen_width();
+    int32_t sh = ui_screen_height();
+    if (sw <= 0) sw = 800;
+    if (sh <= 0) sh = 480;
+
+    const int32_t sb = ui_statusbar_height();
+    const int32_t inner_w = sw - 2 * UI_PAGE_PAD;
+    const int32_t inner_h = sh - sb - 2 * BENTO_GAP;
+    const int32_t avail_h = inner_h - BENTO_GAP;
+
+    /* Keep bot_h even so the two utility cards + BENTO_GAP divide cleanly. */
+    const int32_t bot_h = ((avail_h * 41) / 100) & ~1;
+    const int32_t top_h = avail_h - bot_h;
+    const int32_t weather_h = (top_h * 32) / 100;
+    const int32_t clock_h = top_h - BENTO_GAP - weather_h;
+
+    const int32_t left_w = (inner_w * 40) / 100;
+    const int32_t today_w = inner_w - BENTO_GAP - left_w;
+    const int32_t util_w = (inner_w * 15) / 100;
+    const int32_t util_card_h = (bot_h - BENTO_GAP) / 2;
+
+    const home_geom_t g = {
+        .inner_w = inner_w,
+        .inner_h = inner_h,
+        .top_h = top_h,
+        .bot_h = bot_h,
+        .left_w = left_w,
+        .clock_h = clock_h,
+        .weather_h = weather_h,
+        .today_w = today_w,
+        .util_w = util_w,
+        .util_card_h = util_card_h,
+        .today_max_items = (top_h >= 280) ? HOME_TODAY_MAX_ITEMS : 3,
+    };
+    return g;
+}
 
 /* ------------------------------------------------------------------------- */
 /* Widget handles                                                            */
@@ -413,9 +459,13 @@ static void today_render(const sys_status_t *st, home_todo_snap_t *snap)
         obj_set_visible_cached(s_today_hint_label, false);
     }
 
+    const int max_items = (s_geom.today_max_items > 0 && s_geom.today_max_items <= HOME_TODAY_MAX_ITEMS)
+                              ? s_geom.today_max_items
+                              : HOME_TODAY_MAX_ITEMS;
+
     for (int i = 0; i < HOME_TODAY_MAX_ITEMS; i++) {
         const size_t idx = (size_t)i;
-        if (items != NULL && idx < item_count) {
+        if (i < max_items && items != NULL && idx < item_count) {
             s_today_item_id[i] = items[idx].id;
             today_set_item(i, items[idx].title);
         } else {
@@ -424,9 +474,9 @@ static void today_render(const sys_status_t *st, home_todo_snap_t *snap)
         }
     }
 
-    if (count > (size_t)HOME_TODAY_MAX_ITEMS) {
+    if (count > (size_t)max_items) {
         snprintf(buf, sizeof(buf), "还有 %u 项 · 共 %ld 项待办",
-                 (unsigned)(count - HOME_TODAY_MAX_ITEMS), (long)st->todo_total);
+                 (unsigned)(count - (size_t)max_items), (long)st->todo_total);
     } else if (st->todo_pending > 0) {
         snprintf(buf, sizeof(buf), "共 %ld 项待办 · 待同步 %ld",
                  (long)st->todo_total, (long)st->todo_pending);
@@ -941,21 +991,21 @@ static lv_obj_t *make_spacer(lv_obj_t *parent)
     return sp;
 }
 
-static esp_err_t build_left_column(lv_obj_t *parent)
+static esp_err_t build_left_column(lv_obj_t *parent, const home_geom_t *g)
 {
     lv_obj_t *col = lv_obj_create(parent);
     if (col == NULL) {
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(col);
-    lv_obj_set_size(col, BENTO_LEFT_W, BENTO_TOP_H);
+    lv_obj_set_size(col, g->left_w, g->top_h);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_row(col, BENTO_GAP, 0);
     lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* ---- Hero Clock Card (312 x 148) -> tap enters Focus Pomodoro ---- */
-    lv_obj_t *clk_card = bento_card_create(col, BENTO_LEFT_W, BENTO_CLOCK_H, UI_PAGE_FOCUS);
+    /* ---- Hero Clock Card -> tap enters Focus Pomodoro ---- */
+    lv_obj_t *clk_card = bento_card_create(col, g->left_w, g->clock_h, UI_PAGE_FOCUS);
     if (clk_card == NULL) {
         return ESP_ERR_NO_MEM;
     }
@@ -982,8 +1032,8 @@ static esp_err_t build_left_column(lv_obj_t *parent)
     lv_obj_set_style_text_font(s_date_label, ui_font(UI_FONT_SMALL), 0);
     lv_obj_set_style_text_color(s_date_label, UI_COLOR_TEXT_SUB, 0);
 
-    /* ---- Live Weather Bento Card (312 x 76) ---- */
-    lv_obj_t *w_card = bento_card_create(col, BENTO_LEFT_W, BENTO_WEATHER_H, UI_PAGE_WEATHER);
+    /* ---- Live Weather Bento Card ---- */
+    lv_obj_t *w_card = bento_card_create(col, g->left_w, g->weather_h, UI_PAGE_WEATHER);
     if (w_card == NULL) {
         return ESP_ERR_NO_MEM;
     }
@@ -1050,9 +1100,9 @@ static void home_today_check_cb(lv_event_t *e)
     }
 }
 
-static esp_err_t build_today_card(lv_obj_t *parent)
+static esp_err_t build_today_card(lv_obj_t *parent, const home_geom_t *g)
 {
-    s_today_card = bento_card_create(parent, BENTO_TODAY_W, BENTO_TOP_H, UI_PAGE_TODO);
+    s_today_card = bento_card_create(parent, g->today_w, g->top_h, UI_PAGE_TODO);
     if (s_today_card == NULL) {
         return ESP_ERR_NO_MEM;
     }
@@ -1214,16 +1264,18 @@ static esp_err_t build_today_card(lv_obj_t *parent)
     return ESP_OK;
 }
 
-static esp_err_t build_feature_card(lv_obj_t *parent, const char *symbol, const char *title,
+static esp_err_t build_feature_card(lv_obj_t *parent, const home_geom_t *g,
+                                    const char *symbol, const char *title,
                                     bool with_dot, lv_color_t accent, ui_page_id_t target,
                                     home_bento_card_t *out)
 {
     memset(out, 0, sizeof(*out));
 
-    lv_obj_t *card = bento_card_create(parent, BENTO_FEAT_W, BENTO_BOT_H, target);
+    lv_obj_t *card = bento_card_create(parent, 0, g->bot_h, target);
     if (card == NULL) {
         return ESP_ERR_NO_MEM;
     }
+    lv_obj_set_flex_grow(card, 1);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_hor(card, 14, 0);
@@ -1291,20 +1343,20 @@ static esp_err_t build_feature_card(lv_obj_t *parent, const char *symbol, const 
     return ESP_OK;
 }
 
-static esp_err_t build_utility_column(lv_obj_t *parent)
+static esp_err_t build_utility_column(lv_obj_t *parent, const home_geom_t *g)
 {
     lv_obj_t *col = lv_obj_create(parent);
     if (col == NULL) {
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(col);
-    lv_obj_set_size(col, BENTO_UTIL_W, BENTO_BOT_H);
+    lv_obj_set_size(col, g->util_w, g->bot_h);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, BENTO_GAP, 0);
     lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLLABLE);
 
-    /* ---- WiFi compact Bento (124 x 76) ---- */
-    lv_obj_t *wifi_card = bento_card_create(col, BENTO_UTIL_W, BENTO_UTIL_CARD_H, UI_PAGE_WIFI);
+    /* ---- WiFi compact Bento ---- */
+    lv_obj_t *wifi_card = bento_card_create(col, g->util_w, g->util_card_h, UI_PAGE_WIFI);
     if (wifi_card == NULL) {
         return ESP_ERR_NO_MEM;
     }
@@ -1336,8 +1388,8 @@ static esp_err_t build_utility_column(lv_obj_t *parent)
     lv_obj_set_style_text_font(w_lbl, ui_font(UI_FONT_SMALL), 0);
     lv_obj_set_style_text_color(w_lbl, UI_COLOR_TEXT, 0);
 
-    /* ---- Settings compact Bento (124 x 76) ---- */
-    lv_obj_t *set_card = bento_card_create(col, BENTO_UTIL_W, BENTO_UTIL_CARD_H, UI_PAGE_SETTINGS);
+    /* ---- Settings compact Bento ---- */
+    lv_obj_t *set_card = bento_card_create(col, g->util_w, g->util_card_h, UI_PAGE_SETTINGS);
     if (set_card == NULL) {
         return ESP_ERR_NO_MEM;
     }
@@ -1381,7 +1433,9 @@ static esp_err_t home_create(lv_obj_t *parent)
      * the page container is built again (page cache eviction / rebuild). */
     s_greet_fp.valid = false;
 
-    /* Exact zero-scroll 800x436 Bento canvas (pad 14 hor / 12 ver -> 772x412). */
+    s_geom = compute_home_geom();
+
+    /* Exact zero-scroll Bento canvas derived from active display resolution. */
     lv_obj_set_style_pad_hor(parent, UI_PAGE_PAD, 0);
     lv_obj_set_style_pad_ver(parent, BENTO_GAP, 0);
     lv_obj_set_style_pad_row(parent, BENTO_GAP, 0);
@@ -1393,45 +1447,45 @@ static esp_err_t home_create(lv_obj_t *parent)
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(row1);
-    lv_obj_set_size(row1, LV_PCT(100), BENTO_TOP_H);
+    lv_obj_set_size(row1, LV_PCT(100), s_geom.top_h);
     lv_obj_set_flex_flow(row1, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row1, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_column(row1, BENTO_GAP, 0);
     lv_obj_remove_flag(row1, LV_OBJ_FLAG_SCROLLABLE);
 
-    if (build_left_column(row1) != ESP_OK || build_today_card(row1) != ESP_OK) {
+    if (build_left_column(row1, &s_geom) != ESP_OK || build_today_card(row1, &s_geom) != ESP_OK) {
         return ESP_ERR_NO_MEM;
     }
 
-    /* Row 2: AI Chat / Words / Calendar + Right Utility Stack (WiFi + Settings) */
+    /* Row 2: AI Chat / Words / Calendar / Site + Right Utility Stack (WiFi + Settings) */
     lv_obj_t *row2 = lv_obj_create(parent);
     if (row2 == NULL) {
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(row2);
-    lv_obj_set_size(row2, LV_PCT(100), BENTO_BOT_H);
+    lv_obj_set_size(row2, LV_PCT(100), s_geom.bot_h);
     lv_obj_set_flex_flow(row2, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row2, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_column(row2, BENTO_GAP, 0);
     lv_obj_remove_flag(row2, LV_OBJ_FLAG_SCROLLABLE);
 
-    if (build_feature_card(row2, NULL, "AI 助手", true, UI_COLOR_WARNING,
+    if (build_feature_card(row2, &s_geom, NULL, "AI 助手", true, UI_COLOR_WARNING,
                            UI_PAGE_AI_CHAT, &s_ai_card) != ESP_OK) {
         return ESP_ERR_NO_MEM;
     }
-    if (build_feature_card(row2, LV_SYMBOL_EDIT, "单词复习", false, UI_COLOR_ACCENT,
+    if (build_feature_card(row2, &s_geom, LV_SYMBOL_EDIT, "单词复习", false, UI_COLOR_ACCENT,
                            UI_PAGE_WORD, &s_word_card) != ESP_OK) {
         return ESP_ERR_NO_MEM;
     }
-    if (build_feature_card(row2, LV_SYMBOL_BELL, "日历日程", false, UI_COLOR_TEXT_SUB,
+    if (build_feature_card(row2, &s_geom, LV_SYMBOL_BELL, "日历日程", false, UI_COLOR_TEXT_SUB,
                            UI_PAGE_CALENDAR, &s_cal_card) != ESP_OK) {
         return ESP_ERR_NO_MEM;
     }
-    if (build_feature_card(row2, NULL, "站点动态", true, UI_COLOR_TEXT_MUTED,
+    if (build_feature_card(row2, &s_geom, NULL, "站点动态", true, UI_COLOR_TEXT_MUTED,
                            UI_PAGE_SITE, &s_site_card) != ESP_OK) {
         return ESP_ERR_NO_MEM;
     }
-    if (build_utility_column(row2) != ESP_OK) {
+    if (build_utility_column(row2, &s_geom) != ESP_OK) {
         return ESP_ERR_NO_MEM;
     }
 
@@ -1439,7 +1493,8 @@ static esp_err_t home_create(lv_obj_t *parent)
     (void)ui_event_subscribe(SITE_EVENT, ESP_EVENT_ANY_ID, 0, site_event_cb);
     (void)ui_event_subscribe(SCHEDULE_EVENT, ESP_EVENT_ANY_ID, 0, word_event_cb);
 
-    SYS_LOGD(TAG, "home Bento dashboard built (772x412 zero-scroll)");
+    SYS_LOGD(TAG, "home Bento dashboard built (%dx%d zero-scroll)",
+             (int)s_geom.inner_w, (int)s_geom.inner_h);
     return ESP_OK;
 }
 

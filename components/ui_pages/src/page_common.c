@@ -40,9 +40,15 @@ lv_obj_t *ui_keyboard_create(lv_obj_t *parent, lv_obj_t *textarea)
     }
 
     lv_obj_set_width(keyboard, LV_PCT(100));
-    /* Six rows have to fit; 200 px squeezed them to ~33 px per row, which is below
-     * a comfortable touch target. */
-    lv_obj_set_height(keyboard, 240);
+    /* Six rows have to fit comfortably without squeezing touch targets. */
+    const int32_t sh = ui_screen_height();
+    int32_t kb_h = (sh > 0) ? ((sh * 44) / 100) : 240;
+    if (kb_h < 220) {
+        kb_h = 220;
+    } else if (kb_h > 280) {
+        kb_h = 280;
+    }
+    lv_obj_set_height(keyboard, kb_h);
     if (textarea != NULL) {
         lv_keyboard_set_textarea(keyboard, textarea);
     }

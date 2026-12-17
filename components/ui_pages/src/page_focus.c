@@ -230,30 +230,39 @@ static esp_err_t focus_create(lv_obj_t *parent)
     lv_obj_set_style_pad_all(ring_card, 16, 0);
     lv_obj_remove_flag(ring_card, LV_OBJ_FLAG_SCROLLABLE);
 
+    const int32_t body_h = ui_page_inner_h() - UI_TOUCH_MIN - UI_PAGE_GAP;
+    int32_t arc_sz = (body_h * 62) / 100;
+    if (arc_sz < 210) {
+        arc_sz = 210;
+    } else if (arc_sz > 310) {
+        arc_sz = 310;
+    }
+    const int32_t arc_w = (arc_sz >= 270) ? 12 : 10;
+
     s_arc = lv_arc_create(ring_card);
-    lv_obj_set_size(s_arc, 232, 232);
+    lv_obj_set_size(s_arc, arc_sz, arc_sz);
     lv_arc_set_rotation(s_arc, 270);
     lv_arc_set_bg_angles(s_arc, 0, 360);
     lv_arc_set_range(s_arc, 0, 1000);
     lv_arc_set_value(s_arc, 1000);
     lv_obj_remove_style(s_arc, NULL, LV_PART_KNOB);
     lv_obj_remove_flag(s_arc, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(s_arc, 10, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(s_arc, arc_w, LV_PART_MAIN);
     lv_obj_set_style_arc_color(s_arc, UI_COLOR_BORDER, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(s_arc, 10, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(s_arc, arc_w, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(s_arc, UI_COLOR_PRIMARY, LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(s_arc, true, LV_PART_INDICATOR);
-    lv_obj_align(s_arc, LV_ALIGN_CENTER, 0, -12);
+    lv_obj_align(s_arc, LV_ALIGN_CENTER, 0, -14);
 
     lv_obj_t *center_box = lv_obj_create(ring_card);
     lv_obj_remove_style_all(center_box);
-    lv_obj_set_size(center_box, 200, LV_SIZE_CONTENT);
+    lv_obj_set_size(center_box, arc_sz - 36, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(center_box, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(center_box, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(center_box, 4, 0);
     lv_obj_remove_flag(center_box, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(center_box, LV_ALIGN_CENTER, 0, -12);
+    lv_obj_align(center_box, LV_ALIGN_CENTER, 0, -14);
 
     s_phase_lbl = lv_label_create(center_box);
     lv_obj_set_style_text_font(s_phase_lbl, ui_font(UI_FONT_SMALL), 0);

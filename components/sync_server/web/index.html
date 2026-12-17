@@ -582,7 +582,7 @@
       </span>
       <div>
         <h1>ToDoHelper</h1>
-        <div class="sub">ESP32-S31 桌面助手 · 控制台</div>
+        <div class="sub">ESP32-P4 桌面助手 · 控制台</div>
       </div>
     </div>
     <div class="pills">
@@ -652,6 +652,72 @@
         <span class="small muted">夜间自动护眼（23:00–07:00）</span>
         <button class="btn small" type="button" id="rc-night-btn">护眼：关</button>
       </div>
+
+      <details class="sub" id="rc-ui-cfg">
+        <summary>显示与待机界面设置</summary>
+        <div class="fields">
+          <div class="rc-bright" style="margin-top:6px">
+            <label for="rc-idle-bright">待机亮度</label>
+            <input type="range" id="rc-idle-bright" min="0" max="100" step="1" value="100" aria-label="待机亮度">
+            <span class="rc-val" id="rc-idle-bright-val">100%</span>
+          </div>
+          <label class="field"><span>自动待机超时</span>
+            <select id="rc-idle-timeout">
+              <option value="0">永不休眠</option>
+              <option value="15">15 秒</option>
+              <option value="30">30 秒</option>
+              <option value="60">1 分钟</option>
+              <option value="120">2 分钟</option>
+              <option value="300">5 分钟</option>
+              <option value="600">10 分钟</option>
+            </select></label>
+          <div class="grid2">
+            <label class="field"><span>护眼开始时 (0–23)</span>
+              <input type="number" id="rc-night-start" min="0" max="23" step="1" value="23"></label>
+            <label class="field"><span>护眼结束时 (0–23)</span>
+              <input type="number" id="rc-night-end" min="0" max="23" step="1" value="7"></label>
+          </div>
+          <label class="field"><span>夜间护眼亮度 (5–100%)</span>
+            <input type="number" id="rc-night-bright" min="5" max="100" step="1" value="20"></label>
+          <div class="grid2">
+            <label class="field"><span>眼型样式</span>
+              <select id="rc-idle-style">
+                <option value="0">经典线框</option>
+                <option value="1">胶囊眼</option>
+                <option value="2">像素风</option>
+                <option value="3">猫眼</option>
+              </select></label>
+            <label class="field"><span>配色主题</span>
+              <select id="rc-idle-theme">
+                <option value="0">纯白</option>
+                <option value="1">冰蓝</option>
+                <option value="2">暖琥珀</option>
+                <option value="3">薄荷绿</option>
+                <option value="4">智能随动</option>
+              </select></label>
+          </div>
+          <div class="grid2">
+            <label class="field"><span>待机信息层</span>
+              <select id="rc-idle-info">
+                <option value="0">纯净眼睛</option>
+                <option value="1">时钟专注</option>
+                <option value="2">极简仪表</option>
+              </select></label>
+            <label class="field"><span>性格活跃度</span>
+              <select id="rc-idle-mood">
+                <option value="0">安静</option>
+                <option value="1">灵动</option>
+                <option value="2">整活</option>
+              </select></label>
+          </div>
+          <label class="inline-check"><input type="checkbox" id="rc-idle-touch">
+            <span>待机触控互动（摸头/眨眼反应）</span></label>
+          <label class="inline-check"><input type="checkbox" id="rc-idle-voice">
+            <span>原位语音字幕浮层</span></label>
+          <label class="inline-check"><input type="checkbox" id="rc-idle-hide-time">
+            <span>隐藏待机时间与专注提示</span></label>
+        </div>
+      </details>
     </section>
 
     <!-- 番茄专注 Bento 卡片 -->
@@ -1653,7 +1719,7 @@ function renderDevice(err) {
 
   /* 1. 设备 / 固件 */
   var ver = info.version ? ((info.version[0] === "v" ? "" : "v") + info.version) : "未知";
-  var fw = (info.model || "ESP32-S31") + " · " + ver + (info.idf ? (" (IDF " + info.idf + ")") : "");
+   var fw = (info.model || "ESP32-P4") + " · " + ver + (info.idf ? (" (IDF " + info.idf + ")") : "");
   addRow("设备/固件", fw);
 
   /* 2. 网络 */
@@ -1792,8 +1858,18 @@ function renderAuthState() {
 }
 
 function openSettings() {
+  if (window.innerWidth <= 768 && document.body.getAttribute("data-mtab") !== "device") {
+    setMobileTab("device");
+  }
   var box = $("settings");
-  if (box) { box.open = true; }
+  if (box) {
+    box.open = true;
+    var inp = $("token-input");
+    if (inp) {
+      box.scrollIntoView({ block: "nearest" });
+      inp.focus();
+    }
+  }
 }
 
 /* ========================================================================
@@ -2507,6 +2583,11 @@ $("token-save").addEventListener("click", function () {
   loadControl();
   loadFocus();
   loadSite();
+  loadSchedule();
+  loadAi();
+  loadVoice();
+  loadOta();
+  if ($("wordbook") && $("wordbook").open) { loadWordbook(); }
   sseStart();
 });
 $("token-clear").addEventListener("click", function () {
@@ -2544,6 +2625,14 @@ function applyAuthToken(value, okText) {
     toast(okText, "ok");
     loadDevice();
     loadAll();
+    loadControl();
+    loadFocus();
+    loadSite();
+    loadSchedule();
+    loadAi();
+    loadVoice();
+    loadOta();
+    if ($("wordbook") && $("wordbook").open) { loadWordbook(); }
     sseStart();
   }).catch(function (err) {
     reportError(err, value ? "开启鉴权" : "关闭鉴权");
@@ -3835,9 +3924,36 @@ var RC_PAGE_NAME = {
   word: "单词", ai: "AI 对话", settings: "设置", idle: "待机中", focus: "番茄专注",
   site: "站点动态"
 };
-var rcState = { page: "home", brightness: 100, idle: false, night_enabled: false, night_bright: 20 };
+var rcState = {
+  page: "home", brightness: 100, idle: false,
+  idle_timeout: 30, idle_bright: 100,
+  night_enabled: false, night_start: 23, night_end: 7, night_bright: 20,
+  idle_style: 0, idle_theme: 0, idle_info: 1, idle_touch: true,
+  idle_mood: 1, idle_voice: true, idle_hide_time: false
+};
 var fcState = { state: "idle", phase: "work", remaining_sec: 1500, today_sessions: 0, today_minutes: 0, label: "专注时光" };
 var rcBrightTimer = 0;
+
+function applyControlData(data) {
+  if (!data || typeof data !== "object") { return; }
+  rcState.page = data.page || rcState.page;
+  if (typeof data.brightness === "number") { rcState.brightness = data.brightness; }
+  rcState.idle = !!data.idle;
+  if (typeof data.idle_timeout === "number") { rcState.idle_timeout = data.idle_timeout; }
+  if (typeof data.idle_bright === "number") { rcState.idle_bright = data.idle_bright; }
+  rcState.night_enabled = !!data.night_enabled;
+  if (typeof data.night_start === "number") { rcState.night_start = data.night_start; }
+  if (typeof data.night_end === "number") { rcState.night_end = data.night_end; }
+  if (typeof data.night_bright === "number") { rcState.night_bright = data.night_bright; }
+  if (typeof data.idle_style === "number") { rcState.idle_style = data.idle_style; }
+  if (typeof data.idle_theme === "number") { rcState.idle_theme = data.idle_theme; }
+  if (typeof data.idle_info === "number") { rcState.idle_info = data.idle_info; }
+  if (typeof data.idle_touch === "boolean") { rcState.idle_touch = data.idle_touch; }
+  if (typeof data.idle_mood === "number") { rcState.idle_mood = data.idle_mood; }
+  if (typeof data.idle_voice === "boolean") { rcState.idle_voice = data.idle_voice; }
+  if (typeof data.idle_hide_time === "boolean") { rcState.idle_hide_time = data.idle_hide_time; }
+  renderControl();
+}
 
 function renderControl() {
   var pill = $("rc-page-pill");
@@ -3859,6 +3975,51 @@ function renderControl() {
   var val = $("rc-bright-val");
   if (slider && document.activeElement !== slider) { slider.value = String(rcState.brightness); }
   if (val) { val.textContent = rcState.brightness + "%"; }
+
+  var idleSlider = $("rc-idle-bright");
+  var idleVal = $("rc-idle-bright-val");
+  if (idleSlider && document.activeElement !== idleSlider) { idleSlider.value = String(rcState.idle_bright); }
+  if (idleVal) { idleVal.textContent = rcState.idle_bright + "%"; }
+
+  var toSel = $("rc-idle-timeout");
+  if (toSel && document.activeElement !== toSel) {
+    var oldCustom = toSel.querySelector('option[data-custom="1"]');
+    if (oldCustom) { oldCustom.remove(); }
+    var targetTo = String(rcState.idle_timeout);
+    if (!toSel.querySelector('option[value="' + targetTo + '"]')) {
+      var opt = document.createElement("option");
+      opt.value = targetTo;
+      opt.textContent = targetTo + " 秒（自定义）";
+      opt.setAttribute("data-custom", "1");
+      toSel.appendChild(opt);
+    }
+    toSel.value = targetTo;
+  }
+
+  var nStart = $("rc-night-start");
+  var nEnd = $("rc-night-end");
+  var nBright = $("rc-night-bright");
+  if (nStart && document.activeElement !== nStart) { nStart.value = String(rcState.night_start); }
+  if (nEnd && document.activeElement !== nEnd) { nEnd.value = String(rcState.night_end); }
+  if (nBright && document.activeElement !== nBright) { nBright.value = String(rcState.night_bright); }
+
+  var setSelect = function (id, v) {
+    var s = $(id);
+    if (s && document.activeElement !== s) { s.value = String(v); }
+  };
+  setSelect("rc-idle-style", rcState.idle_style);
+  setSelect("rc-idle-theme", rcState.idle_theme);
+  setSelect("rc-idle-info", rcState.idle_info);
+  setSelect("rc-idle-mood", rcState.idle_mood);
+
+  var setCheck = function (id, checked) {
+    var c = $(id);
+    if (c && document.activeElement !== c) { c.checked = !!checked; }
+  };
+  setCheck("rc-idle-touch", rcState.idle_touch);
+  setCheck("rc-idle-voice", rcState.idle_voice);
+  setCheck("rc-idle-hide-time", rcState.idle_hide_time);
+
   var pagesBox = $("rc-pages");
   if (pagesBox) {
     var btns = pagesBox.querySelectorAll("button[data-page]");
@@ -3926,15 +4087,17 @@ setInterval(function () {
 async function loadControl() {
   try {
     var data = await api("/api/v1/device/control");
-    if (data && typeof data === "object") {
-      rcState.page = data.page || rcState.page;
-      if (typeof data.brightness === "number") { rcState.brightness = data.brightness; }
-      rcState.idle = !!data.idle;
-      rcState.night_enabled = !!data.night_enabled;
-      if (typeof data.night_bright === "number") { rcState.night_bright = data.night_bright; }
-      renderControl();
+    applyControlData(data);
+  } catch (e) {
+    if (e && e.kind === "auth") {
+      var pill = $("rc-page-pill");
+      if (pill) {
+        pill.textContent = "需要令牌";
+        pill.className = "rc-state-pill";
+      }
+      openSettings();
     }
-  } catch (e) { /* 旧固件或鉴权未填时静默，主状态横幅会提示 */ }
+  }
 }
 
 async function postControl(payload, okMsg) {
@@ -3943,14 +4106,7 @@ async function postControl(payload, okMsg) {
       method: "POST",
       body: JSON.stringify(payload)
     });
-    if (data && typeof data === "object") {
-      rcState.page = data.page || rcState.page;
-      if (typeof data.brightness === "number") { rcState.brightness = data.brightness; }
-      rcState.idle = !!data.idle;
-      rcState.night_enabled = !!data.night_enabled;
-      if (typeof data.night_bright === "number") { rcState.night_bright = data.night_bright; }
-      renderControl();
-    }
+    applyControlData(data);
     if (okMsg) { toast(okMsg, "ok"); }
   } catch (e) {
     reportError(e, "远程控制");
@@ -4002,26 +4158,104 @@ if ($("rc-exprs")) {
   });
 }
 
+if ($("rc-idle-bright")) {
+  $("rc-idle-bright").addEventListener("input", function () {
+    var v = parseInt(this.value, 10);
+    if (!isFinite(v)) { v = 100; }
+    rcState.idle_bright = v;
+    if ($("rc-idle-bright-val")) { $("rc-idle-bright-val").textContent = v + "%"; }
+  });
+  $("rc-idle-bright").addEventListener("change", function () {
+    var v = parseInt(this.value, 10);
+    if (!isFinite(v)) { v = 100; }
+    postControl({ idle_bright: v }, "待机亮度已设为 " + v + "%");
+  });
+}
+
+if ($("rc-idle-timeout")) {
+  $("rc-idle-timeout").addEventListener("change", function () {
+    var v = parseInt(this.value, 10);
+    if (!isFinite(v) || v < 0) { v = 30; }
+    postControl({ idle_timeout: v }, v === 0 ? "已设为永不休眠" : ("自动待机已设为 " + v + " 秒"));
+  });
+}
+
+if ($("rc-night-start")) {
+  $("rc-night-start").addEventListener("change", function () {
+    var v = Math.max(0, Math.min(23, parseInt(this.value, 10) || 0));
+    this.value = String(v);
+    postControl({ night_start: v }, "护眼开始时间已设为 " + v + ":00");
+  });
+}
+
+if ($("rc-night-end")) {
+  $("rc-night-end").addEventListener("change", function () {
+    var v = Math.max(0, Math.min(23, parseInt(this.value, 10) || 0));
+    this.value = String(v);
+    postControl({ night_end: v }, "护眼结束时间已设为 " + v + ":00");
+  });
+}
+
+if ($("rc-night-bright")) {
+  $("rc-night-bright").addEventListener("change", function () {
+    var v = Math.max(5, Math.min(100, parseInt(this.value, 10) || 20));
+    this.value = String(v);
+    postControl({ night_bright: v }, "夜间亮度已设为 " + v + "%");
+  });
+}
+
+[
+  { id: "rc-idle-style", key: "idle_style", label: "眼型样式已更新" },
+  { id: "rc-idle-theme", key: "idle_theme", label: "配色主题已更新" },
+  { id: "rc-idle-info", key: "idle_info", label: "待机信息层已更新" },
+  { id: "rc-idle-mood", key: "idle_mood", label: "性格活跃度已更新" }
+].forEach(function (cfg) {
+  var node = $(cfg.id);
+  if (!node) { return; }
+  node.addEventListener("change", function () {
+    var payload = {};
+    payload[cfg.key] = parseInt(this.value, 10) || 0;
+    postControl(payload, cfg.label);
+  });
+});
+
+[
+  { id: "rc-idle-touch", key: "idle_touch", onMsg: "已开启触控互动", offMsg: "已关闭触控互动" },
+  { id: "rc-idle-voice", key: "idle_voice", onMsg: "已开启原位语音浮层", offMsg: "已关闭原位语音浮层" },
+  { id: "rc-idle-hide-time", key: "idle_hide_time", onMsg: "已隐藏待机时间", offMsg: "已显示待机时间" }
+].forEach(function (cfg) {
+  var node = $(cfg.id);
+  if (!node) { return; }
+  node.addEventListener("change", function () {
+    var payload = {};
+    payload[cfg.key] = !!this.checked;
+    postControl(payload, this.checked ? cfg.onMsg : cfg.offMsg);
+  });
+});
+
 /* 移动端 PWA 底部 Tab 切换 */
-(function initMobileTabs() {
+function setMobileTab(tab) {
+  document.body.setAttribute("data-mtab", tab);
   var nav = $("mobile-nav");
-  if (!nav) { return; }
-  function setTab(tab) {
-    document.body.setAttribute("data-mtab", tab);
+  if (nav) {
     var btns = nav.querySelectorAll("button[data-mtab]");
     for (var i = 0; i < btns.length; i++) {
       btns[i].classList.toggle("active", btns[i].getAttribute("data-mtab") === tab);
     }
-    if (tab === "ai" && $("ai")) { $("ai").open = true; }
-    if (tab === "remote") { loadControl(); }
-    window.scrollTo({ top: 0, behavior: "instant" });
   }
+  if (tab === "ai" && $("ai")) { $("ai").open = true; }
+  if (tab === "remote") { loadControl(); }
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+(function initMobileTabs() {
+  var nav = $("mobile-nav");
+  if (!nav) { return; }
   nav.addEventListener("click", function (ev) {
     var btn = ev.target.closest("button[data-mtab]");
     if (!btn) { return; }
-    setTab(btn.getAttribute("data-mtab"));
+    setMobileTab(btn.getAttribute("data-mtab"));
   });
-  if (location.pathname === "/app" || location.hash === "#remote") { setTab("remote"); }
+  if (location.pathname === "/app" || location.hash === "#remote") { setMobileTab("remote"); }
 })();
 
 /* ========================================================================

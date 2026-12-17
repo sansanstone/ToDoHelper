@@ -2,22 +2,29 @@ version: "0.3.0"
 
 dependencies:
   idf:
-    version: ">=6.1.0"
-  esp32_s31_korvo:
-    path: "../../common_components/esp32_s31_korvo"
+    version: ">=6.0.0"
+  # ESP32-P4 Function EV Board (P4 + onboard ESP32-C6 Wi-Fi module).
+  espressif/esp32_p4_function_ev_board:
+    version: "5.0.3"
+  # Display/touch/LVGL task adapter (IDF 6.0 fixes are applied by tools/patch_idf60_components.py).
+  espressif/esp_lvgl_adapter:
+    version: "0.5.3"
+  lvgl/lvgl:
+    version: "9.5.0"
+  # Onboard C6 provides Wi-Fi over SDIO (esp_hosted is initialized by a
+  # constructor before app_main; esp_wifi_remote routes esp_wifi APIs to it).
+  espressif/esp_hosted:
+    version: "3.1.0"
+  espressif/esp_wifi_remote:
+    version: "1.6.5"
   espressif/esp_lv_decoder:
     version: "0.4.0"
     public: true
-  # 本地关键词唤醒（v2.0.0）：esp-sr 官方支持 esp32s31（预编译库齐全，
-  # 官方基准：WakeNet10 内部 16 KB / PSRAM 523 KB / 19.9% 单核）。
+  # 本地关键词唤醒（v2.0.0）：esp-sr 2.6.0 支持 esp32p4（预编译库齐全）。
   # 级联拉取 esp-dl 3.3.x 与 dl_fft；模型走 model 分区（partitions.csv，
   # 构建时按 Kconfig 自动打包 srmodels.bin 并在烧录时写入）。
   espressif/esp-sr:
     version: "==2.6.0"
-    rules:
-      - if: "target in [esp32s31]"
   # esp-dl 3.3.16 移除了 compile_register.cmake，与 esp-sr 2.6.0 不兼容，锁定 3.3.15
   espressif/esp-dl:
     version: "==3.3.15"
-    rules:
-      - if: "target in [esp32s31]"

@@ -50,7 +50,7 @@ extern esp_event_base_t const WIFI_MGR_EVENT;
  * 天气 worker 的栈。
  *
  * esp_http_client 没有自己的任务，mbedTLS 握手直接吃调用者的栈
- * （IDF v6.1 的 esp_http_client.c 里没有 xTaskCreate）。刷新和 IP 定位
+ * （IDF v6.0 的 esp_http_client.c 里没有 xTaskCreate）。刷新和 IP 定位
  * 都在这个任务上跑 HTTPS，所以栈要按"跑得下 TLS 握手"来给（规格 P6）。
  */
 #define WEATHER_TASK_STACK 8192

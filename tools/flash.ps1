@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-    Fast flash for ToDoHelper (ESP32-S31-Korvo on COM34).
+    Fast flash for ToDoHelper (ESP32-P4 Function EV Board, default COM32).
 
 .DESCRIPTION
     `idf.py flash` is roughly 3.4x slower than necessary on this target, for two
@@ -11,9 +11,9 @@
         921600 + --no-stub                  98.7 s   337.4 kbit/s
         921600 + stub loader                35.8 s   930.9 kbit/s
 
-    1. idf.py hardcodes `--no-stub` for esp32s31, which uses the ROM download
-       protocol: no compression, smaller chunks. Dropping it enables the stub
-       loader, which compresses the image. This is the dominant win.
+    1. Using the stub loader compresses the image and is much faster than the
+       ROM download protocol (measured on the previous S31 board; still the
+       right default for esp32p4).
     2. The upload baud defaults to 460800. It is **not** a Kconfig option in
        IDF v6 (there is no CONFIG_ESPTOOLPY_BAUD* symbol to set) - only the
        `-b` flag or the ESPBAUD environment variable control it.
@@ -30,11 +30,11 @@
 
 .EXAMPLE
     pwsh tools/flash.ps1
-    pwsh tools/flash.ps1 -Port COM34 -Baud 921600 -NoBuild
+    pwsh tools/flash.ps1 -Port COM32 -Baud 921600 -NoBuild
 #>
 [CmdletBinding()]
 param(
-    [string]$Port = 'COM34',
+    [string]$Port = 'COM32',
     [int]$Baud = 921600,
     [switch]$NoBuild,
     [switch]$Monitor
@@ -46,7 +46,7 @@ Set-Location $root
 
 if (-not $NoBuild) {
     Write-Host '== build ==' -ForegroundColor Cyan
-    & idf.py build
+    & (Join-Path $PSScriptRoot 'build.ps1') build
     if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
 }
 
@@ -85,14 +85,23 @@ if (Test-Path $appBin) {
     }
 }
 
-$esptool = Join-Path $env:IDF_PYTHON_ENV_PATH 'Scripts\python.exe'
-if (-not (Test-Path $esptool)) { $esptool = 'python' }
+$esptool = $null
+if ($env:IDF_PYTHON_ENV_PATH) {
+    $candidate = Join-Path $env:IDF_PYTHON_ENV_PATH 'Scripts\python.exe'
+    if (Test-Path $candidate) { $esptool = $candidate }
+}
+if (-not $esptool) {
+    $toolsRoot = if ($env:IDF_TOOLS_PATH) { $env:IDF_TOOLS_PATH } else { Join-Path $env:USERPROFILE '.espressif' }
+    $candidate = Join-Path $toolsRoot 'python_env\idf6.0_py3.11_env\Scripts\python.exe'
+    if (Test-Path $candidate) { $esptool = $candidate }
+}
+if (-not $esptool) { $esptool = 'python' }
 
 # flash_args carries --flash-mode/-freq/-size and paths relative to build/,
 # which is why the process is started there. No --no-stub on purpose: that is
 # the whole point (see the header).
 $esptoolArgs = @(
-    '-m', 'esptool', '--chip', 'esp32s31', '-p', $Port, '-b', "$Baud",
+    '-m', 'esptool', '--chip', 'esp32p4', '-p', $Port, '-b', "$Baud",
     '--before=default-reset', '--after=hard-reset',
     'write-flash', '@flash_args'
 )
@@ -112,5 +121,5 @@ Write-Host ("flash finished in {0:N1} s" -f $sw.Elapsed.TotalSeconds) -Foregroun
 if ($code -ne 0) { throw "flash failed ($code)" }
 
 if ($Monitor) {
-    & idf.py -p $Port monitor
+    & (Join-Path $PSScriptRoot 'build.ps1') @('-p', $Port, 'monitor')
 }

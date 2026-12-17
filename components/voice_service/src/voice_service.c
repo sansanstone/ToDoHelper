@@ -21,7 +21,6 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
-#include "bsp/esp32_s31_korvo.h"
 #include "http_router.h"
 #include "idle_face.h"
 #include "storage_manager.h"
@@ -149,14 +148,15 @@ bool voice_service_speaker_available(void)
 
 bool voice_service_microphone_capable(void)
 {
-    /* The board has a microphone (the BSP says so); whether the codec has been
-     * started is a different question - see voice_service_audio_ready(). */
-    return BSP_CAPS_AUDIO_MIC != 0;
+    /* The ESP32-P4 Function EV Board has ES8311 microphone capture; whether the
+     * codec has been started is a different question - see
+     * voice_service_audio_ready(). */
+    return true;
 }
 
 bool voice_service_speaker_capable(void)
 {
-    return BSP_CAPS_AUDIO_SPEAKER != 0;
+    return true;
 }
 
 bool voice_service_audio_ready(void)

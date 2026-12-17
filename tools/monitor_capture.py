@@ -5,11 +5,11 @@
 pyserial directly: assert RTS to pull the board's EN line low, release it, then
 stream whatever the ROM/bootloader/app print.
 
-On the ESP32-S31-Korvo the CP210x is wired EN<-RTS, GPIO0<-DTR, so DTR must stay
+On the ESP32-P4 Function EV Board the CP210x is wired EN<-RTS, GPIO0<-DTR, so DTR must stay
 False to boot normally instead of entering the ROM downloader.
 
 Usage:
-    python tools/monitor_capture.py --port COM34 --seconds 30 --out build/boot.log
+    python tools/monitor_capture.py --port COM32 --seconds 30 --out build/boot.log
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ except ImportError:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", default="COM34")
+    parser.add_argument("--port", default="COM32")
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--seconds", type=float, default=25.0, help="capture window")
     parser.add_argument("--out", default=None, help="also write the log to this file")

@@ -907,13 +907,13 @@ static esp_err_t word_create(lv_obj_t *parent)
         (void)grade_pill_btn(s_grade_bar, "认识", UI_COLOR_SUCCESS, true, WORD_REVIEW_KNOWN);
     }
 
-    /* ==== Right Column (240 px): Progress + Book Stats ==== */
+    /* ==== Right Column (~31% width): Progress + Book Stats ==== */
     lv_obj_t *right = lv_obj_create(bento);
     if (right == NULL) {
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(right);
-    lv_obj_set_width(right, 240);
+    lv_obj_set_width(right, (ui_page_inner_w() * 31) / 100);
     lv_obj_set_height(right, LV_PCT(100));
     lv_obj_set_flex_flow(right, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(right, UI_PAGE_GAP, 0);

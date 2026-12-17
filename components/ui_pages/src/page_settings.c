@@ -1373,7 +1373,8 @@ static void refresh_device_card(void)
     snprintf(text, sizeof(text), "%s", (app != NULL) ? app->idf_ver : "?");
     label_set_cached(s_info_value[1], s_info_cache[1], sizeof(s_info_cache[1]), text);
 
-    snprintf(text, sizeof(text), "%s", ip[0] ? ip : "未连接");
+    snprintf(text, sizeof(text), "%s",
+             (ip[0] && strcmp(ip, "0.0.0.0") != 0) ? ip : "未连接");
     label_set_cached(s_info_value[2], s_info_cache[2], sizeof(s_info_cache[2]), text);
 
     snprintf(text, sizeof(text), "%s", mac[0] ? mac : "-");
@@ -2001,6 +2002,15 @@ static void nav_tab_cb(lv_event_t *e)
 /* Page lifecycle                                                            */
 /* ------------------------------------------------------------------------ */
 
+static esp_err_t settings_on_connectivity(int32_t event_id, void *data)
+{
+    (void)event_id;
+    (void)data;
+    refresh_security_card();
+    refresh_device_card();
+    return ESP_OK;
+}
+
 static esp_err_t settings_create(lv_obj_t *parent)
 {
     /* Zero outer scroll: left nav stays fixed, right pane scrolls. */
@@ -2044,7 +2054,7 @@ static esp_err_t settings_create(lv_obj_t *parent)
         return ESP_ERR_NO_MEM;
     }
     lv_obj_remove_style_all(nav);
-    lv_obj_set_width(nav, 192);
+    lv_obj_set_width(nav, (ui_page_inner_w() * 25) / 100);
     lv_obj_set_height(nav, LV_PCT(100));
     page_style_surface(nav, UI_CARD_RADIUS);
     lv_obj_set_style_pad_all(nav, 10, 0);
@@ -2101,6 +2111,8 @@ static esp_err_t settings_create(lv_obj_t *parent)
 
     (void)ui_event_subscribe(CALENDAR_EVENT, CALENDAR_EVENT_SYNC_RESULT,
                              sizeof(esp_err_t), settings_on_sync_result);
+    (void)ui_event_subscribe(SYS_EVENT, SYS_EVENT_CONNECTIVITY,
+                             sizeof(bool), settings_on_connectivity);
 
     SYS_LOGD(TAG, "settings 2-column Bento shell built");
     return ESP_OK;

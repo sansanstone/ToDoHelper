@@ -23,14 +23,17 @@ HTTP 接口、NVS 键、运行时目录树也集中登记在这里。对应需�
 
 ## 0. 构建、烧录与运行
 
-环境事实（详见 `AGENT.md` §3）：IDF `D:\ESP-IDF\v6.1\esp-idf`（**v6.1.0**），目标 **`esp32s31`**（RISC-V），
-串口 **COM34**（Silicon Labs CP210x，板子 MAC `1c:29:04:xx:xx:xx`）；`COM26`(CH340) 不是本板。
+环境事实（详见 `AGENTS.md` §3）：IDF `D:\esp\v6.0\esp-idf`（**v6.0.0**），目标 **`esp32p4`**（ESP32-P4 Function EV Board，
+板载 ESP32-C6 通过 SDIO 提供 Wi-Fi），当前机器串口 **COM32**（Silicon Labs CP210x）。
 
 ```powershell
-. C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1
-cd D:\project\ESP-IDFv6.1\ToDoHelper
-idf.py build
-idf.py -p COM34 flash monitor      # 退出监视器：Ctrl+]
+.\tools\build.ps1 build
+.\tools\flash.ps1 -Port COM32 -NoBuild
+```
+
+> 当前工程必须走 `tools/build.ps1` / `tools/flash.ps1`（内部激活 IDF 6.0、自动施加托管组件 IDF 6.0 兼容补丁并读取 `build/flash_args`）。
+```powershell
+idf.py -p COM32 monitor
 ```
 
 - 构建成功判据：日志出现 `Project build complete.`（`AGENT.md` §8）。
@@ -65,7 +68,7 @@ idf.py reconfigure               # 重跑 CMake + 组件管理器
 | L0 | `sys_utils` | `components/sys_utils/` | `esp_event` `nvs_flash` `esp_timer` `log` `esp_common` |
 | L1 | `http_router` | `components/http_router/` | `sys_utils` `esp_http_server` |
 | L1 | `storage_manager` | `components/storage_manager/` | `sys_utils` `bsp` `esp_partition` `fatfs`（私有 `littlefs`） |
-| L1 | `bsp` | `components/bsp/` | `sys_utils` `esp32_s31_korvo`（工程外，只读）`esp_lvgl_adapter` `lvgl`（私有 `button` `esp_codec_dev`） |
+| L1 | `bsp` | `components/bsp/` | `sys_utils` `esp32_p4_function_ev_board` `esp_lvgl_adapter` `lvgl`（私有 `esp_codec_dev`） |
 | L2 | `ui_assets` | `components/ui_assets/` | `sys_utils` `lvgl` `esp_lvgl_adapter` `esp_mmap_assets` |
 | L2 | `ui_core` | `components/ui_core/` | `sys_utils` `bsp` `storage_manager` `lvgl` `esp_lvgl_adapter` |
 | L3 | `wifi_manager` | `components/wifi_manager/` | `sys_utils` `bsp` `esp_wifi` `esp_netif` `esp_event` `nvs_flash` |
@@ -175,10 +178,8 @@ idf.py reconfigure               # 重跑 CMake + 组件管理器
 #### 最小测试步骤
 
 ```powershell
-. C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1
-cd D:\project\ESP-IDFv6.1\ToDoHelper
-idf.py build
-idf.py -p COM34 flash monitor
+.\tools\build.ps1 build
+.\tools\flash.ps1 -Port COM32 -NoBuild
 ```
 
 - 串口应出现（上电即打）：
@@ -323,33 +324,33 @@ HTTP 侧证：`curl.exe http://todohelper.local/api/v1/device/info` 看
 
 - **组件目录**：`components/bsp/`
 - **头文件**：`components/bsp/include/th_bsp.h`
-- **依赖**：`sys_utils`、`esp32_s31_korvo`（工程外，**只读**）、`esp_lvgl_adapter`、`lvgl`；私有 `button` `esp_codec_dev`
-- **符号前缀 `th_bsp_`**：工程外 Korvo BSP 已占用 `bsp_display_*` / `bsp_sdcard_*` / `bsp_led_*`，必须避让
+- **依赖**：`sys_utils`、`esp32_p4_function_ev_board`（托管 BSP）、`esp_lvgl_adapter`、`lvgl`；私有 `esp_codec_dev`
+- **符号前缀 `th_bsp_`**：BSP 已占用 `bsp_display_*` / `bsp_sdcard_*` / `bsp_audio_*`，必须避让
 
 #### 公开函数
 
 | 分组 | 签名 | 说明 |
 |---|---|---|
-| 生命周期 | `esp_err_t th_bsp_init(void);` | 显示 + LVGL + 触摸，然后 LED 与按键；幂等。参数与产测基线一致（800×480、`TEAR_AVOID_MODE_TRIPLE_PARTIAL`、buffer 高 160、显示任务栈 16 KB、PPA 开启） |
+| 生命周期 | `esp_err_t th_bsp_init(void);` | 显示 + LVGL + 触摸，然后待机看门狗；幂等。参数：1024×600 MIPI-DSI（EK79007）、`ESP_LV_ADAPTER_TEAR_AVOID_MODE_TRIPLE_FULL`、profile buffer 高 50 且 `use_psram=true`、显示任务栈 32 KB（内部 RAM）、PPA 开启 |
 | 生命周期 | `lv_display_t *th_bsp_display(void);` | `th_bsp_init()` 前为 `NULL` |
 | 锁 | `bool th_bsp_lock(int32_t timeout_ms);` | 包装 `esp_lv_adapter_lock`，**可重入** |
 | 锁 | `void th_bsp_unlock(void);` | |
-| 亮度 | `esp_err_t th_bsp_set_brightness(uint8_t percent);` | 0..100。本板背光脚为 **NC**，用 `lv_layer_top()` 黑色遮罩做**软件调光**（遮罩去掉 `CLICKABLE`，变暗后触摸仍可用）；`0%` 是"最暗"非全灭 |
+| 亮度 | `esp_err_t th_bsp_set_brightness(uint8_t percent);` | 0..100。调用 `bsp_display_brightness_set()` 做真实 LEDC PWM 背光调光，并发布 `SYS_EVENT_BRIGHTNESS` |
 | 亮度 | `uint8_t th_bsp_get_brightness(void);` | 最近一次设置值 |
 | 亮度 | `esp_err_t th_bsp_restore_brightness(void);` | 恢复 NVS `brightness` |
-| 输入 | `esp_err_t th_bsp_buttons_start(void);` | 注册 4 个 ADC 按键，单击 → `SYS_EVENT_BUTTON`(PRESS)，长按 → `SYS_EVENT_BUTTON`(LONG_PRESS) |
-| 输入 | `esp_err_t th_bsp_idle_init(void);` | 启动待机看门狗（`esp_timer` 500 ms 轮询），超时发 `SYS_EVENT_IDLE_TIMEOUT`；超时值取 NVS `idle_timeout`（默认 30 s） |
+| 输入 | `esp_err_t th_bsp_buttons_start(void);` | P4 Function EV Board 无用户按键，返回 `ESP_ERR_NOT_SUPPORTED`（调用方不应视为错误） |
+| 输入 | `esp_err_t th_bsp_idle_init(void);` | 启动待机看门狗（LVGL timer 500 ms 轮询），超时发 `SYS_EVENT_IDLE_TIMEOUT`；超时值取 NVS `idle_timeout`（默认 30 s） |
 | 输入 | `esp_err_t th_bsp_idle_stop(void);` | |
 | 输入 | `void th_bsp_report_activity(void);` | 上报用户交互 |
 | 输入 | `uint32_t th_bsp_idle_ms(void);` | 距上次交互的毫秒数 |
 | 输入 | `bool th_bsp_is_idle(void);` | 是否已超时 |
 | 输入 | `void th_bsp_poll_idle(void);` | 重新求值；进入待机时发 `SYS_EVENT_IDLE_TIMEOUT` |
-| LED | `esp_err_t th_bsp_led_set(th_bsp_led_state_t state);` | `TH_BSP_LED_OFF` / `_WIFI` / `_SYNC` / `_ERROR` |
+| LED | `esp_err_t th_bsp_led_set(th_bsp_led_state_t state);` | 本板无状态 LED，仅维护状态机（无硬件动作） |
 | SD | `esp_err_t th_bsp_sdcard_mount(void);` | 已挂载时返回 `ESP_OK` |
 | SD | `esp_err_t th_bsp_sdcard_unmount(void);` | |
 | SD | `bool th_bsp_sdcard_mounted(void);` | |
 | SD | `const char *th_bsp_sdcard_mount_point(void);` | |
-| 音频 | `esp_err_t th_bsp_audio_init(void);` | 首次使用时惰性初始化 I2S + codec；失败不阻塞启动（FR7 降级） |
+| 音频 | `esp_err_t th_bsp_audio_init(void);` | 首次使用时惰性初始化 I2S + ES8311 codec；失败不阻塞启动（FR7 降级） |
 | 音频 | `void *th_bsp_audio_speaker(void);` | `esp_codec_dev_handle_t`，不可用为 `NULL` |
 | 音频 | `void *th_bsp_audio_mic(void);` | 同上 |
 | 音频 | `bool th_bsp_audio_available(void);` | 扬声器通路是否建成 |
@@ -365,13 +366,13 @@ HTTP 侧证：`curl.exe http://todohelper.local/api/v1/device/info` 看
 按 §0 构建烧录后，串口期望：
 
 ```
-I (xxx) TH:bsp: ready: 800x480, tear-avoid=triple-partial, ppa=1, brightness=100%
-I (xxx) TH:bsp_input: 4 ADC buttons registered
+I (xxx) bsp: ready: 1024x600 MIPI-DSI, tear-avoid=triple-full (draw buffers in PSRAM), ppa=1, brightness=100%
+I (xxx) TH:bsp: ready: ...
 I (xxx) TH:bsp_input: idle timeout 30 s
 ```
 
 - 屏幕出现深色背景 + 顶部状态栏（状态栏属 `ui_core`）。
-- 按 MODE 键在首页/待机间切换；30 s 无操作屏幕变暗，触摸后恢复。
+- 30 s 无操作进入待机小眼睛，触摸后恢复。
 - 音频为 P2 依赖，验证 `TH:bsp_periph: audio ready (speaker=%d mic=%d)`。
 
 ---
@@ -1835,16 +1836,16 @@ idf.py -p COM34 erase-flash                             # 清空 NVS + 文件系
 | **无 RTC** | 断电即失时，每次上电都必须重新 SNTP | `sys_time_ts()` 在同步前返回 0；`calendar_get_now()` 返回 `ESP_ERR_INVALID_STATE`；UI 显示 `UI_STATUS_TIME_UNSYNCED`（"时间未同步"）。`POST /api/v1/calendar/time` 手动设钟也**不持久化** |
 | **无 GPS / 无温度传感器** | FR3 的定位与温度只能来自网络 API | 城市**手动设置**是 P0 唯一路径（`POST /api/v1/weather/city`）；IP 定位列为 P1 且未实现 |
 | **无独立电池/电量计** | 状态栏不显示电量 | 需求 §10.2 已剔除该项 |
-| **GPIO20~25 与 SPI NAND flash 复用** | SD 卡与片内 NAND 只能二选一 | `storage_manager` 的"SD → 内部 LittleFS"两级回退必须两条路都能独立跑 |
-| **本板背光脚为 NC** | 无法用 LEDC/PWM 真调光 | `th_bsp_set_brightness()` 用 `lv_layer_top()` 黑色遮罩做软件调光；`0%` 是"最暗"而非全灭 |
-| **麦克风型号 / 扬声器是否已装未确认** | 阻塞 FR7 的离线 ASR 与 TTS 播报结论 | `th_bsp_audio_init()` 惰性初始化，失败即走"无麦/无喇叭"降级路径（需求 §17.2） |
+| **SD 卡槽（SDMMC slot 0，4-bit，LDO ch4）与板载音频/显示引脚** | 由 BSP 托管，业务层不直接操作 | `th_bsp_sdcard_mount()` 复用 `esp_hosted` 已占用的 SDMMC controller（IDF 6.0 只允许一个 controller），以空 `host.init` + `sdmmc_host_deinit_slot(SDMMC_HOST_SLOT_0)` 挂载 slot 0 并连接片上 LDO ch4，重试 3 次；失败回退内部 LittleFS，两条路必须独立可跑 |
+| **P4 背光为 LEDC PWM** | 真实硬件调光，不再需要软件遮罩 | `th_bsp_set_brightness()` 调用 `bsp_display_brightness_set()` |
+| **ES8311 音频编解码器** | 扬声器/麦克风由 BSP 惰性初始化 | `th_bsp_audio_init()` 失败即走"无麦/无喇叭"降级路径（需求 §17.2）；语音按 48 kHz 立体声打开时驱动会重配 I2S |
 
 ### 5.2 构建与工具链
 
 | 限制 | 说明 |
 |---|---|
-| **`CONFIG_LOG_MAXIMUM_LEVEL_VERBOSE=y` 在本目标上是强制的** | `sdkconfig.defaults` 第 27–43 行：若 `CONFIG_LOG_MAXIMUM_LEVEL == CONFIG_LOG_DEFAULT_LEVEL`，IDF 会把 `ESP_LOGD/V` 的格式串放进 `.rodata_wlog_debug/.rodata_wlog_verbose`，而 `sections.ld` 在 `esp32s31` + `SPIRAM_XIP_FROM_PSRAM` 下会把这两个段排在 `_rodata_reserved_end` 之后，导致 `cannot move location counter backwards` + `collect2.exe: error: ld returned 1 exit status`。**不要"优化"掉这一项**；它只改编译期保留，不改运行期输出（`CONFIG_LOG_DEFAULT_LEVEL` 仍是 INFO） |
-| 工程外 Korvo BSP 依赖补丁 | `patches/esp_lvgl_adapter_idf61_support.patch` 是编译前提；`managed_components/espressif__esp_lvgl_adapter` 被重新解压/下载后会再次出现 `fatal error: esp_async_fbcpy.h: No such file or directory`（`AGENT.md` §7） |
+| **`CONFIG_LOG_MAXIMUM_LEVEL_VERBOSE=y` 保留** | 该配置为 S31 时代规避 `sections.ld` 链接错误所加，P4 上继续保留，只改编译期保留，不改运行期输出（`CONFIG_LOG_DEFAULT_LEVEL` 仍是 INFO） |
+| **托管组件 IDF 6.0 兼容补丁** | 由 `tools/build.ps1` 自动调用 `tools/patch_idf60_components.py`（修补 esp_lvgl_port / esp_lvgl_adapter / esp_lcd_ek79007 / BSP / esp-dl 的 6.1-only API）。重新拉取 `managed_components/` 后重新构建即可自动重打；`patches/esp_lvgl_adapter_idf61_support.patch` 仅为 S31/IDF 6.1 历史参考（`AGENTS.md` §4/§7） |
 | `assets/ui/` **必须保持扁平** | `esp_mmap_assets` 的打包脚本用 `os.listdir()` **只扫一层**，不支持子目录，且只打包 `MMAP_FILE_SUPPORT_FORMAT` 列出的后缀（当前仅 `.png`）。因此：① 用文件名前缀分类（`w_rain.png` = 天气-雨）；② 字体（`.ttf`）**不能**放这里，要走 `EMBED_FILES` 内嵌（`ui_core`）或放 SD/内部存储。同时 **该自定义命令的 `DEPENDS` 依赖 configure 期求值的 `GLOB_RECURSE`，增删素材后必须 `idf.py reconfigure`**，否则镜像不更新（`docs/TODOHELPER_FRAMEWORK.md` §8） |
 | 构建耗时 | 全量冷启动约数分钟（约 2200 个编译目标）；建议后台跑并重定向 `> build/dsh_build.log 2>&1`，或设 `$env:CCACHE_DIR` 到工程内 |
 

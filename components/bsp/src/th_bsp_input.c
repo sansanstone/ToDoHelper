@@ -6,10 +6,7 @@
 
 #include "th_bsp.h"
 
-#include "bsp/esp32_s31_korvo.h"
 #include "esp_lv_adapter.h"
-#include "esp_timer.h"
-#include "iot_button.h"
 
 static const char *TAG = "bsp_input";
 
@@ -18,9 +15,6 @@ static const char *TAG = "bsp_input";
 
 /** How often the idle state is re-evaluated (an lv_timer period). */
 #define TH_BSP_IDLE_POLL_MS 500
-
-static button_handle_t s_buttons[BSP_BUTTON_NUM];
-static int s_button_count;
 
 static volatile uint32_t s_last_activity_ms;
 static bool s_idle;
@@ -33,63 +27,10 @@ static lv_timer_t *s_idle_timer;
 /* Buttons                                                                   */
 /* ------------------------------------------------------------------------- */
 
-/**
- * iot_button callbacks run outside the UI task, so they only translate the
- * hardware event into a project event. Nothing here may touch LVGL.
- */
-static void button_event_cb(void *button_handle, void *usr_data)
-{
-    const int index = (int)(intptr_t)usr_data;
-    if (index < 0 || index >= BSP_BUTTON_NUM) {
-        return;
-    }
-
-    const button_event_t event = iot_button_get_event((button_handle_t)button_handle);
-
-    sys_button_event_t payload = {
-        .id = (sys_button_id_t)index,
-        .action = SYS_BUTTON_PRESS,
-    };
-
-    if (event == BUTTON_LONG_PRESS_START || event == BUTTON_LONG_PRESS_HOLD) {
-        payload.action = SYS_BUTTON_LONG_PRESS;
-    }
-
-    th_bsp_report_activity();
-
-    /* Only the two "logical" events are forwarded; press/release edges would
-     * spam the shared event queue for no benefit. */
-    if (event == BUTTON_SINGLE_CLICK || event == BUTTON_LONG_PRESS_START) {
-        SYS_LOGD(TAG, "button %d action %d", payload.id, payload.action);
-        sys_events_post(SYS_EVENT_BUTTON, &payload, sizeof(payload));
-    }
-}
-
+/** The ESP32-P4 Function EV Board has no onboard ADC buttons. */
 esp_err_t th_bsp_buttons_start(void)
 {
-    if (s_button_count > 0) {
-        return ESP_OK;
-    }
-
-    esp_err_t err = bsp_iot_button_create(s_buttons, &s_button_count, BSP_BUTTON_NUM);
-    if (err != ESP_OK) {
-        return err;
-    }
-    if (s_button_count <= 0) {
-        return ESP_ERR_NOT_FOUND;
-    }
-
-    for (int i = 0; i < s_button_count; i++) {
-        if (s_buttons[i] == NULL) {
-            continue;
-        }
-        void *arg = (void *)(intptr_t)i;
-        iot_button_register_cb(s_buttons[i], BUTTON_SINGLE_CLICK, NULL, button_event_cb, arg);
-        iot_button_register_cb(s_buttons[i], BUTTON_LONG_PRESS_START, NULL, button_event_cb, arg);
-    }
-
-    SYS_LOGI(TAG, "%d ADC buttons registered", s_button_count);
-    return ESP_OK;
+    return ESP_ERR_NOT_SUPPORTED;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -143,18 +84,9 @@ static void idle_timer_cb(lv_timer_t *timer)
     /*
      * Treat any input as user activity.
      *
-     * The only reliable way to see *every* input path (touch, keys, encoder) is to
-     * ask LVGL how long the display has gone without input - hooking each path by
-     * hand missed the touchscreen entirely, which produced two reported bugs:
-     * the device fell asleep while the screen was being used, and a touch could
-     * not wake it again (only the hardware buttons could, because
-     * button_event_cb() was the sole caller of th_bsp_report_activity()).
-     *
      * This callback is an lv_timer, so it runs from lv_timer_handler() inside the
      * LVGL task with the adapter lock already held: reading LVGL state needs no
-     * lock of its own. An esp_timer was tried first and had to try-lock, which
-     * made the adapter log "Failed to acquire LVGL lock" as an *error* every time
-     * the render task happened to be busy.
+     * lock of its own.
      */
     if (s_idle_timeout_ms > 0 && lv_display_get_inactive_time(NULL) < s_idle_timeout_ms) {
         if (!s_idle || s_touch_wake_enabled) {

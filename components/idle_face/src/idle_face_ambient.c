@@ -26,8 +26,14 @@
 #define AMBIENT_REFRESH_MS          1000
 #define AMBIENT_DRIFT_MS            60000
 #define AMBIENT_RAIN_CNT            4
-#define AMBIENT_BAR_W               360
+#define AMBIENT_BAR_W_DEFAULT       360
 #define AMBIENT_BAR_H               4
+
+static int32_t ambient_bar_w(void)
+{
+    const int32_t sw = ui_screen_width();
+    return (sw > 0) ? ((sw * 44) / 100) : AMBIENT_BAR_W_DEFAULT;
+}
 
 typedef struct {
     lv_obj_t *info_box;
@@ -173,11 +179,12 @@ static void refresh_1hz_data(uint32_t now_ms, lv_color_t fg_color)
     }
 
     if (show_focus) {
+        const int32_t bar_w = ambient_bar_w();
         const uint32_t tot = (fs.total_sec > 0) ? fs.total_sec : 1;
         uint32_t elapsed = (fs.total_sec > fs.remaining_sec) ? (fs.total_sec - fs.remaining_sec) : 0;
-        int32_t fw = (int32_t)((elapsed * AMBIENT_BAR_W) / tot);
+        int32_t fw = (int32_t)((elapsed * (uint32_t)bar_w) / tot);
         if (fw < 4) fw = 4;
-        if (fw > AMBIENT_BAR_W) fw = AMBIENT_BAR_W;
+        if (fw > bar_w) fw = bar_w;
 
         if (s_amb.focus_fill_w != fw) {
             lv_obj_set_width(s_amb.focus_fill, fw);
@@ -328,11 +335,15 @@ static void tick_weather_lines(uint32_t now_ms, lv_color_t fg_color)
     }
 
     for (int i = 0; i < AMBIENT_RAIN_CNT; i++) {
+        lv_display_t *disp = lv_display_get_default();
+        const float sw = (float)((disp != NULL) ? lv_display_get_horizontal_resolution(disp) : 800);
+        const float sh = (float)((disp != NULL) ? lv_display_get_vertical_resolution(disp) : 480);
         s_amb.rain_y[i] += snow ? (s_amb.rain_speed[i] * 0.35f) : s_amb.rain_speed[i];
         s_amb.rain_x[i] += snow ? (0.4f * ((i & 1) ? 1.0f : -1.0f)) : -0.8f;
-        if (s_amb.rain_y[i] > 420.0f) {
+        if (s_amb.rain_y[i] > sh + 20.0f) {
             s_amb.rain_y[i] = -20.0f;
-            s_amb.rain_x[i] = (float)(80 + (esp_random() % 640u));
+            const uint32_t span = (sw > 160.0f) ? (uint32_t)(sw - 160.0f) : 640u;
+            s_amb.rain_x[i] = 80.0f + (float)(esp_random() % span);
         }
 
         const int32_t len_x = snow ? 2 : -4;
@@ -380,7 +391,7 @@ esp_err_t idle_face_ambient_attach(lv_obj_t *canvas)
     lv_obj_t *fbg = lv_obj_create(box);
     if (fbg == NULL) return ESP_ERR_NO_MEM;
     lv_obj_remove_style_all(fbg);
-    lv_obj_set_size(fbg, AMBIENT_BAR_W, AMBIENT_BAR_H);
+    lv_obj_set_size(fbg, ambient_bar_w(), AMBIENT_BAR_H);
     lv_obj_set_style_bg_color(fbg, lv_color_hex(0x262626), 0);
     lv_obj_set_style_bg_opa(fbg, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(fbg, LV_RADIUS_CIRCLE, 0);
@@ -439,6 +450,8 @@ esp_err_t idle_face_ambient_attach(lv_obj_t *canvas)
     s_amb.todo_lbl = tlbl;
 
     /* Pure-line weather streaks */
+    const int32_t sw = ui_screen_width();
+    const int32_t span = (sw > 160) ? (sw - 160) : 640;
     for (int i = 0; i < AMBIENT_RAIN_CNT; i++) {
         lv_obj_t *ln = lv_line_create(canvas);
         if (ln == NULL) return ESP_ERR_NO_MEM;
@@ -448,7 +461,7 @@ esp_err_t idle_face_ambient_attach(lv_obj_t *canvas)
         lv_obj_add_flag(ln, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(ln, LV_OBJ_FLAG_CLICKABLE);
         s_amb.rain[i] = ln;
-        s_amb.rain_x[i] = (float)(100 + i * 180);
+        s_amb.rain_x[i] = (float)(80 + (i * span) / AMBIENT_RAIN_CNT);
         s_amb.rain_y[i] = (float)(i * 110);
         s_amb.rain_speed[i] = 4.5f + (float)i * 1.1f;
     }

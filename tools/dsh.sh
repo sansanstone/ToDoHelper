@@ -4,7 +4,7 @@
 #   bash tools/dsh.sh <command...>        # run one shell command
 #   bash tools/dsh.sh --raw 'widgets'     # print the raw JSON envelope
 #
-# Env overrides: DSH_IP, DSH_PORT (default COM34), DSH_TOKEN (skip discovery).
+# Env overrides: DSH_IP, DSH_PORT (default COM32), DSH_TOKEN (skip discovery).
 #
 # ## Why this wrapper is not just a curl
 #
@@ -30,10 +30,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PORT="${DSH_PORT:-COM34}"
+PORT="${DSH_PORT:-COM32}"
 DSH_TMP=""
 DSH_TOKEN_CACHE=""
-PY=/c/Espressif/tools/python/v6.1/venv/Scripts/python.exe
+TOOLS_DIR="${IDF_TOOLS_PATH:-$HOME/.espressif}"
+PY="$TOOLS_DIR/python_env/idf6.0_py3.11_env/Scripts/python.exe"
 # Tokens this wrapper has seen work. Persisted because the device only logs a
 # token when it *generates* one, so a token set before the wrapper ever ran (or
 # one whose log line the serial listener missed) is otherwise unknowable without
@@ -74,9 +75,8 @@ from_nvs() {
 
     powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \
       "Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; \
-       . 'C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1' *> \$null; \
-       & 'C:\Espressif\tools\python\v6.1\venv\Scripts\python.exe' -m esptool \
-         --chip esp32s31 -p $PORT -b 921600 \
+       & '$(cygpath -w "$PY")' -m esptool \
+         --chip esp32p4 -p $PORT -b 921600 \
          read-flash 0x9000 0x6000 '$(cygpath -w "$tmp/nvs.bin")' *> \$null" >/dev/null 2>&1 || true
     [ -s "$tmp/nvs.bin" ] || return 1
 
